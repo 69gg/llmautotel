@@ -14,7 +14,7 @@ else:
     from prepare_worker import download_environment, image_python, image_requirements
 
 
-def prepare(root: Path, config: dict[str, Any]) -> None:
+def prepare(root: Path, config: dict[str, Any], *, entry: str | None = None) -> None:
     selected = image_python(config)
     subprocess.run(
         [selected, "-u", str(root / "model_paths.py")],
@@ -51,4 +51,4 @@ def prepare(root: Path, config: dict[str, Any]) -> None:
         timeout=config["dependency_prepare_timeout_seconds"],
         env=download_environment(),
     )
-    prepare_qwen3(root, config)
+    prepare_qwen3(root, config, entry=entry)

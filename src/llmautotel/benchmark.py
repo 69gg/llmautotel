@@ -9,6 +9,7 @@ import logging
 import math
 import sqlite3
 import struct
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from statistics import median
@@ -19,7 +20,7 @@ from pipecat.frames.frames import ErrorFrame, TTSAudioRawFrame
 
 from llmautotel.config import RuntimeConfig
 from llmautotel.models import AppSettings, TurnLatency
-from llmautotel.providers import create_tts_service
+from llmautotel.providers import ProviderServices, create_tts_service
 from llmautotel.telephony.base import MediaCallbacks
 from llmautotel.telephony.transport import PhoneTransport
 from llmautotel.voice import TranscriptRole, VoiceCallbacks, VoiceSession
@@ -64,15 +65,21 @@ class SampleDriver:
         self.first_audio_at: float | None = None
         self.armed = False
         self.audio_end = 0.0
+        self.starvation_ms = 0.0
+        self.starvation_events = 0
 
     async def start(self, number: str, call_id: str) -> None:
         await self.callbacks.on_ready()
 
     async def send_audio(self, audio: bytes) -> None:
         now = asyncio.get_running_loop().time()
-        self.audio_end = now + len(audio) / (self.sample_rate * 2)
+        if self.armed and self.first_audio_at is not None and now - self.audio_end > 0.005:
+            self.starvation_ms += (now - self.audio_end) * 1000
+            self.starvation_events += 1
+        play_at = max(now, self.audio_end)
+        self.audio_end = play_at + len(audio) / (self.sample_rate * 2)
         if self.armed and self.first_audio_at is None and pcm_rms(audio) >= self.threshold:
-            self.first_audio_at = now
+            self.first_audio_at = play_at
 
     async def wait_played(self) -> None:
         await asyncio.sleep(max(0, self.audio_end - asyncio.get_running_loop().time()))
@@ -96,6 +103,8 @@ class SampleResult:
     user_text: str
     assistant_text: str
     server_latency: dict[str, Any] | None
+    starvation_ms: float = 0
+    starvation_events: int = 0
 
 
 async def synthesize_question(settings: AppSettings, question: str, threshold: int) -> bytes:
@@ -113,7 +122,14 @@ async def synthesize_question(settings: AppSettings, question: str, threshold: i
 
 
 async def measure_sample(
-    settings: AppSettings, audio: bytes, *, sequence: int, threshold: int, timeout: float
+    settings: AppSettings,
+    audio: bytes,
+    *,
+    sequence: int,
+    threshold: int,
+    timeout: float,
+    services_factory: Callable[[AppSettings], ProviderServices] | None = None,
+    pace_audio: bool = True,
 ) -> SampleResult:
     """停口至内存终端有效 PCM；包含 VAD、真实 ASR/LLM/TTS 和输出节奏。"""
     opening_done = asyncio.Event()
@@ -150,6 +166,7 @@ async def measure_sample(
         lambda callbacks: SampleDriver(callbacks, settings.tts.sample_rate, threshold),
         number="",
         call_id="benchmark",
+        pace_audio=pace_audio,
     )
     driver = transport.driver
     assert isinstance(driver, SampleDriver)
@@ -158,6 +175,7 @@ async def measure_sample(
         settings.model_copy(deep=True),
         VoiceCallbacks(on_state, on_message, on_error, on_latency),
         transport=transport,
+        services_factory=services_factory,
     )
     task = asyncio.create_task(session.run())
     try:
@@ -184,6 +202,7 @@ async def measure_sample(
                 if errors:
                     raise BenchmarkFailure("pipeline_failed")
             await reply_done.wait()
+            await driver.wait_played()
             if errors:
                 raise BenchmarkFailure("pipeline_failed")
             if len(user_texts) != 1 or not assistant_texts:
@@ -203,6 +222,8 @@ async def measure_sample(
                 user_texts[0],
                 " ".join(assistant_texts),
                 replies[-1].model_dump(mode="json") if replies else None,
+                round(driver.starvation_ms, 1),
+                driver.starvation_events,
             )
     finally:
         await session.stop("benchmark_complete")

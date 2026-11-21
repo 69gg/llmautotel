@@ -1,0 +1,29 @@
+{
+  "history_pairs": [0, 12, 40],
+  "repeats": 4,
+  "questions": [
+    "订阅一个月多少钱？",
+    "它可以帮我做哪些事？",
+    "能不能先试用，再决定要不要订阅？",
+    "能整理文档和总结会议吗？这两项分别怎么用？"
+  ],
+  "product": "团队助手可整理文档、总结会议、辅助写作。订阅每月99元。支持先试用再订阅。整理文档可提取要点并生成大纲。总结会议可整理议题和待办。",
+  "history": [
+    ["能把散乱的会议材料整理一下吗？", "可以。把材料交给团队助手后，它能提取要点，并按议题把相关内容归在一起。"],
+    ["如果我有一份冗长的报告，需要先看重点怎么办？", "可以先提取报告里的要点，再生成大纲。这样能先看结构，然后回头看需要的原文。"],
+    ["草稿写完以后也可以用吗？", "可以用它辅助写作。最终文本还需要您检查事实和表达是否符合要求。"],
+    ["会议里有几个比较模糊的待办，能帮忙梳理吗？", "可以提取会议中提到的待办。具体负责人或期限没有说清楚的话，需要再核实。"]
+  ],
+  "reference_member": "CosyVoice/asset/zero_shot_prompt.wav",
+  "reference_text": "希望你以后能够做的比我还好呦。",
+  "vox_repository": "OpenBMB/VoxCPM1.5",
+  "vox_revision": "master",
+  "vox_weights_sha256": "7e97ee2cd2ca891662f7da368921df08368a616410afe67461253e4dcd3823cc",
+  "vox_model_directory": "/tmp/llmautotel-voxcpm15-model",
+  "vox_worker_environment": "/tmp/llmautotel-latency-worker",
+  "vox_inference_timesteps": 10,
+  "vox_start_timeout_seconds": 900,
+  "vox_segment_timeout_seconds": 40,
+  "signal_threshold": 300,
+  "sample_timeout_seconds": 50
+}

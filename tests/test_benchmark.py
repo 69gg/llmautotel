@@ -61,9 +61,11 @@ async def test_driver_excludes_greeting_and_leading_silence_and_records_first_au
     driver.armed = True
     await driver.send_audio(b"\0" * 960)
     assert driver.first_audio_at is None
+    queued_until = driver.audio_end
     await driver.send_audio(speech)
     first = driver.first_audio_at
     assert first is not None
+    assert first >= queued_until
     await driver.send_audio(speech)
     assert driver.first_audio_at == first
 

@@ -18,7 +18,7 @@ else:
     from prepare_worker import download_environment, image_python, image_requirements
 
 
-def prepare(root: Path, config: dict[str, Any]) -> None:
+def prepare(root: Path, config: dict[str, Any], *, entry: str | None = None) -> None:
     selected = image_python(config)
     print('OPENI_EVENT:{"type":"status","phase":"preparing_qwen3_weights"}', flush=True)
     model = Path(config["qwen3_model_directory"])
@@ -100,9 +100,13 @@ def prepare(root: Path, config: dict[str, Any]) -> None:
         OMP_NUM_THREADS="4",
         TOKENIZERS_PARALLELISM="false",
     )
-    entry = "worker.py" if config.get("model_backend") == "hybrid_qwen3" else "qwen3_worker.py"
-    if config.get("serve_models", False):
-        entry = "hybrid_api.py"
+    if entry is None:
+        if config.get("serve_models", False):
+            entry = "hybrid_api.py"
+        elif config.get("model_backend") == "hybrid_qwen3":
+            entry = "worker.py"
+        else:
+            entry = "qwen3_worker.py"
     os.execv(str(python), [str(python), "-u", str(root / entry)])
 
 
