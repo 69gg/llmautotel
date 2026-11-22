@@ -159,7 +159,7 @@ def download_asset(
             time.sleep(min(retry_delay, max(0, deadline - time.monotonic())))
 
 
-def prepare(root: Path, config: dict[str, Any]) -> None:
+def prepare(root: Path, config: dict[str, Any], *, entry: str = "worker.py") -> None:
     prepare_deadline = time.monotonic() + config["prepare_timeout_seconds"]
 
     def remaining(limit: float) -> float:
@@ -254,4 +254,4 @@ def prepare(root: Path, config: dict[str, Any]) -> None:
             "TOKENIZERS_PARALLELISM": "false",
         }
     )
-    os.execv(str(python), [str(python), "-u", str(root / "worker.py")])
+    os.execv(str(python), [str(python), "-u", str(root / entry)])

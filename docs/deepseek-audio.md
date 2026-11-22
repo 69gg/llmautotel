@@ -34,4 +34,6 @@
 
 同日稍后在新服务器使用用户最后提供的新 Key 做临时内存测试，WebSocket TTS 和 ASR 均成功，并完成一轮真实语音管线。停口至有效语音 3377.9 ms，未达到 1 秒目标；没有替换正式配置或重测 HTTP 回退路径。单项耗时、同音字差异、费用观察和样本限制见 [新服务器测量](latency.md#新服务器与临时-deepseek-key-实测)。
 
+11 月 21 日工作机复测中，24 轮 DeepSeek 三接口销售管线均收到完整回复并确认播放。固定文本合成的 HTTP 与 WebSocket 各完成 6 次，有效首音 P50 分别为 1212.0 和 1312.9 ms。[全链路与独立接口数据](latency-results.md#2026-11-21-deepseek-全链路与单项)
+
 官方资料：[TTS](https://api-docs.deepseek.com/zh-cn/guides/tts)、[ASR](https://api-docs.deepseek.com/zh-cn/guides/asr)。

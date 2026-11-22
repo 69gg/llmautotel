@@ -13,3 +13,6 @@ frontend/coverage/
 frontend/test-results/
 frontend/playwright-report/
 *.tsbuildinfo
+/run.log
+/output/pdf/
+/experiments/openi_latency/results/*.jsonl

@@ -7,16 +7,23 @@ import base64
 import hashlib
 import json
 import logging
+import os
 import queue
+import secrets
+import socket
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
-from contextlib import closing
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, closing
 from dataclasses import asdict
+from importlib import import_module
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, TextIO
+
+if TYPE_CHECKING:
+    from llmautotel.models import AppSettings
 
 ROOT = Path(__file__).resolve().parent
 
@@ -45,6 +52,7 @@ def vox_worker(config: dict[str, Any]) -> None:
     ):
         raise RuntimeError("voxcpm_compile_not_enabled")
     print("VOX:ready", flush=True)
+    logged_error = False
     for line in sys.stdin:
         request = json.loads(line)
         try:
@@ -52,6 +60,9 @@ def vox_worker(config: dict[str, Any]) -> None:
                 print("VOX:pcm:" + base64.b64encode(pcm).decode(), flush=True)
             print("VOX:done", flush=True)
         except Exception as exc:
+            if not logged_error:
+                logging.exception("VoxCPM speech generation failed")
+                logged_error = True
             print("VOX:error:" + type(exc).__name__, flush=True)
 
 
@@ -180,9 +191,12 @@ class MeasuredBackend:
         return len(tokenizer([prompt])["input_ids"][0])
 
     def speech(self, text: str, stop: Any) -> Iterator[bytes]:
-        from hybrid_api import acquired
-
         from llmautotel.benchmark import pcm_rms
+
+        if __package__:
+            from .hybrid_api import acquired
+        else:
+            from hybrid_api import acquired
 
         segment: dict[str, Any] = {
             "text": text,
@@ -241,66 +255,160 @@ def elapsed(start: float) -> float:
     return round((time.perf_counter() - start) * 1000, 1)
 
 
-def emit(output: Any, kind: str, data: dict[str, Any]) -> None:
+def emit(output: TextIO, kind: str, data: dict[str, Any]) -> None:
     line = json.dumps({"kind": kind, **data}, ensure_ascii=False)
     print("CONTEXT_BENCHMARK:" + line, flush=True)
     output.write(line + "\n")
     output.flush()
 
 
-async def run(config: dict[str, Any], bench: dict[str, Any], output: Any) -> None:
-    import numpy as np
-    from hybrid_api import ModelAPI
-    from hybrid_worker import HybridModels
-    from realtime_service import local_services
+def prepare_vox_weights(config: dict[str, Any], bench: dict[str, Any]) -> None:
+    print("CONTEXT_PHASE:downloading_vox_weights", flush=True)
+    subprocess.run(
+        [
+            str(Path(bench["vox_worker_environment"]) / "bin/python"), "-u", "-c",
+            "import sys; from modelscope import snapshot_download; "
+            "snapshot_download(sys.argv[1], revision=sys.argv[3], local_dir=sys.argv[2])",
+            bench["vox_repository"], bench["vox_model_directory"], bench["vox_revision"],
+        ],
+        check=True,
+        timeout=config["asset_prepare_timeout_seconds"],
+        env=os.environ | {
+            "HF_HUB_OFFLINE": "0", "HF_HUB_DOWNLOAD_TIMEOUT": "600", "HF_HUB_ETAG_TIMEOUT": "120",
+        },
+    )
+    weights = Path(bench["vox_model_directory"]) / "model.safetensors"
+    with weights.open("rb") as model:
+        if hashlib.file_digest(model, "sha256").hexdigest() != bench["vox_weights_sha256"]:
+            raise RuntimeError("voxcpm_weights_do_not_match_manifest")
 
-    from llmautotel.benchmark import measure_sample, trim_trailing_silence
+
+@asynccontextmanager
+async def loopback_service(
+    settings: AppSettings, config: dict[str, Any], backend: Any
+) -> AsyncIterator[AppSettings]:
+    import uvicorn
+    from fastapi import FastAPI
+    from pydantic import SecretStr
+
+    if __package__:
+        from .realtime_service import attach_realtime
+    else:
+        from realtime_service import attach_realtime
+
+    token = secrets.token_urlsafe(32)
+    app = FastAPI()
+    auth_config = config | {"token_sha256": hashlib.sha256(token.encode()).hexdigest()}
+    attach_realtime(app, auth_config, backend)
+    host = "127.0.0.1"
+    with socket.socket() as sock:
+        sock.bind((host, 0))
+        server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False))
+        client = settings.model_copy(deep=True)
+        client.voice.pipeline = "gpu"
+        client.llm.base_url = f"http://{host}:{sock.getsockname()[1]}/v1"
+        client.llm.api_key = SecretStr(token)
+        task = asyncio.create_task(server.serve(sockets=[sock]))
+        try:
+            async with asyncio.timeout(10):
+                while not server.started:
+                    if task.done():
+                        await task
+                        raise RuntimeError("loopback_server_start_failed")
+                    await asyncio.sleep(0.01)
+            yield client
+        finally:
+            server.should_exit = True
+            try:
+                await asyncio.wait_for(task, 10)
+            except TimeoutError:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+
+def benchmark_settings(config: dict[str, Any], bench: dict[str, Any]) -> AppSettings:
     from llmautotel.models import AppSettings
 
-    threshold = bench["signal_threshold"]
     default = AppSettings()
-    default.consultation.product_info = bench["product"]
-    default.consultation.instructions = "只根据资料直接回答当前问题。说一两句话，用口语短句。"
-    default.consultation.opening = "您好，有什么可以帮您？"
+    default.conversation.mode = bench.get("mode", "consultation")
+    conversation = default.active_conversation
+    conversation.product_info = bench["product"]
+    conversation.instructions = bench["instructions"]
+    conversation.opening = bench["opening"]
+    default.voice.playback_speed = bench.get("playback_speed", default.voice.playback_speed)
     default.voice.vad_stop_seconds = config["endpoint_wait_ms"] / 1000
     default.voice.first_clause_min_chars = config["tts_clause_min_chars"]
     default.asr.model = config["asr_model"]
     default.llm.model = config["llm_model"]
     default.tts.model = config["service_tts_model"]
     default.tts.voice = config["service_voice"]
+    return default
+
+
+async def run(config: dict[str, Any], bench: dict[str, Any], output: TextIO) -> None:
+    import numpy as np
+    import torch
+    from hybrid_api import ModelAPI
+    from hybrid_worker import HybridModels
+
+    from llmautotel.benchmark import measure_sample, trim_trailing_silence
+
+    if torch.cuda.device_count() != 1:
+        raise RuntimeError("benchmark_requires_one_visible_cuda_device")
+    import_module("llmautotel.remote_voice")
+    print("CONTEXT_PHASE:realtime_imports_ready", flush=True)
+    threshold = bench["signal_threshold"]
+    default = benchmark_settings(config, bench)
     print("CONTEXT_PHASE:loading_production_models", flush=True)
     config = config | {"qwen3_reference_audio": str(ROOT / bench["reference_member"])}
     models = HybridModels(config)
     vox: VoxProcess | None = None
     try:
         base = ModelAPI(models, config)
-        fixture_pcm = [
-            trim_trailing_silence(b"".join(models.synthesize(question)), 24000, threshold)
-            for question in bench["questions"]
-        ]
-        for pcm in fixture_pcm:
+        fixture_pcm: list[bytes] = []
+        for question in bench["questions"]:
+            pcm = b"".join(models.synthesize(question))
             values = models.torch.from_numpy(np.frombuffer(pcm, "<i2").copy()).float() / 32768
-            speech = models.torchaudio.functional.resample(values, 24000, 16000)
-            list(base.transcribe((speech.numpy() * 32767).astype("<i2").tobytes(), models.cancel))
+            speech = models.torchaudio.functional.resample(values, models.sample_rate, 16000)
+            audio = trim_trailing_silence(
+                (speech.numpy() * 32767).astype("<i2").tobytes(), 16000, threshold
+            )
+            fixture_pcm.append(audio)
+            list(base.transcribe(audio, models.cancel))
+        print("CONTEXT_PHASE:checking_qwen_loopback", flush=True)
+        preflight = MeasuredBackend(base, None, [], threshold)
+        async with loopback_service(default, config, preflight) as client:
+            smoke = await measure_sample(
+                client, fixture_pcm[0], sequence=0, threshold=threshold,
+                timeout=bench["sample_timeout_seconds"], input_sample_rate=16000,
+            )
+        if smoke.server_latency is None or smoke.opening_effective_audio_ms is None:
+            raise RuntimeError("incomplete_qwen_loopback_preflight")
+        emit(output, "preflight", asdict(smoke))
+        prepare_vox_weights(config, bench)
         print("CONTEXT_PHASE:compiling_vox", flush=True)
         started = time.perf_counter()
         vox = VoxProcess(bench)
-        for text in [default.consultation.opening, config["qwen3_warmup_text"]]:
-            if not any(vox.speech(text)):
+        for text in [default.active_conversation.opening, config["qwen3_warmup_text"]]:
+            if not sum(map(len, vox.speech(text))):
                 raise RuntimeError("silent_vox_warmup")
         emit(output, "manifest", {
             **models.manifest,
             "vox_compile_and_warmup_ms": elapsed(started),
             "vox_version": "1.5.0",
             "vox_weights_sha256": bench["vox_weights_sha256"],
-            "scope": "same_gpu_production_pipeline_memory_terminal",
+            "scope": "single_gpu_production_websocket_loopback_memory_terminal",
+            "visible_gpu_count": torch.cuda.device_count(),
+            "gpu_vram_bytes": torch.cuda.get_device_properties(0).total_memory,
             "shared_reference_sha256": hashlib.sha256(
                 (ROOT / bench["reference_member"]).read_bytes()
             ).hexdigest(),
             "fixture_source": "same_synthetic_questions_for_both_engines",
+            "fixture_sample_rate": 16000,
             "fixtures_sha256": [hashlib.sha256(pcm).hexdigest() for pcm in fixture_pcm],
             "matrix": bench,
-            "voice": default.voice.model_dump(mode="json"),
+            "voice": default.voice.model_dump(mode="json") | {"pipeline": "gpu"},
+            "conversation_mode": default.conversation.mode,
         })
         sequence = 0
         for repeat in range(bench["repeats"]):
@@ -318,12 +426,12 @@ async def run(config: dict[str, Any], bench: dict[str, Any], output: Any) -> Non
                             "history_pairs": pairs, "question_index": index, "question": question,
                         }
                         try:
-                            sample = await measure_sample(
-                                default, fixture_pcm[index], sequence=sequence,
-                                threshold=threshold, timeout=bench["sample_timeout_seconds"],
-                                services_factory=lambda settings: local_services(settings, backend),
-                                pace_audio=False,
-                            )
+                            async with loopback_service(default, config, backend) as client:
+                                sample = await measure_sample(
+                                    client, fixture_pcm[index], sequence=sequence,
+                                    threshold=threshold, timeout=bench["sample_timeout_seconds"],
+                                    input_sample_rate=16000,
+                                )
                             row.update(ok=True, **asdict(sample))
                             row["stage_metrics_complete"] = sample.server_latency is not None
                         except Exception as exc:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import subprocess
@@ -23,23 +22,6 @@ def main() -> None:
     benchmark = json.loads((root / "settings.context-benchmark.json").read_text())
     environment = Path(benchmark["vox_worker_environment"])
     prepare_voxcpm(root, environment)
-    print("CONTEXT_PHASE:downloading_vox_weights", flush=True)
-    subprocess.run(
-        [
-            str(environment / "bin/python"), "-u", "-c",
-            "import sys; from modelscope import snapshot_download; "
-            "snapshot_download(sys.argv[1], revision=sys.argv[3], local_dir=sys.argv[2])",
-            benchmark["vox_repository"], benchmark["vox_model_directory"],
-            benchmark["vox_revision"],
-        ],
-        check=True,
-        timeout=config["asset_prepare_timeout_seconds"],
-        env=os.environ | {"HF_HUB_DOWNLOAD_TIMEOUT": "600", "HF_HUB_ETAG_TIMEOUT": "120"},
-    )
-    weights = Path(benchmark["vox_model_directory"]) / "model.safetensors"
-    with weights.open("rb") as model:
-        if hashlib.file_digest(model, "sha256").hexdigest() != benchmark["vox_weights_sha256"]:
-            raise RuntimeError("voxcpm_weights_do_not_match_manifest")
     subprocess.run(
         ["tar", "-xzf", "cosyvoice-source.tar.gz", benchmark["reference_member"]],
         check=True,

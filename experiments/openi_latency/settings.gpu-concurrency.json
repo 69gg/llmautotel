@@ -1,0 +1,14 @@
+{
+  "concurrency": [1, 2, 4],
+  "requests_per_level": 24,
+  "warmup_requests": 3,
+  "sales_endpoint_wait_ms": 500,
+  "tts_chunks": [2, 4],
+  "omni_variants": ["baseline", "endpoint100", "chunk12"],
+  "legacy_asr": "settings.json",
+  "legacy_llm": "settings.json",
+  "omni": "settings.optimizations-network.json",
+  "runtime_directory": "gpu-concurrency",
+  "download_timeout_seconds": 5100,
+  "phase_timeout_seconds": 6600
+}

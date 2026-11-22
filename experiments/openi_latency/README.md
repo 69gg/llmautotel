@@ -385,14 +385,48 @@ WebUI 新记录用 TTS 自身请求起点拆开分句等待和请求至首 PCM�
 ## 上下文长度与全链路配对测试
 
 在 OpenI 的 A100 任务中从 `context_benchmark_start.py` 启动。沿用生产缓存镜像，
-挂载 Qwen3-1.7B 和 SenseVoiceSmall，使用国内镜像准备 VoxCPM 1.5 锁定依赖和权重。
+挂载 Qwen3-1.7B 和 SenseVoiceSmall。安装锁定依赖并预热生产模型后，先用 Qwen3-TTS
+实际跑通同机 WebSocket 的开场和回复，再从国内镜像准备 VoxCPM 1.5 权重。冒烟轮单独记录。
 两路驻留同一张 GPU，Vox 使用独立 Python 进程保留各自的依赖版本和编译路径。
 每组共用参考音、问句 PCM、ASR、LLM 和分句配置，交错执行以减小测试顺序的影响。
 
 `settings.context-benchmark.json` 定义历史长度、问题和重复次数。产物
 `context-benchmark.jsonl` 包含 GPU、依赖、语音配置、问句哈希和逐次原始记录。
-每轮保留实际输入 token 数、识别文字、生成文本、完整播放的文字、Pipecat 服务端阶段、
-合成的每段首 PCM、首有效 PCM、耗时、帧块数、输出时长、RTF，以及停口至内存终端首音
-和播放队列断档。开场和回复的合成记录分开标记。流式阶段可能重叠，应分别解读。
-终端按音频时长模拟播放，结果不包含公网、声卡、WebRTC 或电话线路延迟。
+每轮用生产 `VoiceSession` 的 GPU 分支发起会话，经 `127.0.0.1` 访问正式鉴权 WebSocket
+处理器。输入按 20 ms 发送 16 kHz PCM，使用真实 VAD 和销售模式。业务端沿用播放队列，
+通过 `played` 确认提交已完整播放的文字。测试使用虚构产品、合成问句和内存播放。
+每轮记录实际输入 token、识别和生成文本、服务端开场和回复各阶段、每段 TTS 首 PCM、
+首有效 PCM、合成总耗时、块数、音频时长和 RTF。内存终端记录开场首音、停口至有效
+首音、停口至播放完成和队列断档。流式阶段可能重叠。计时含同机 WebSocket 和播放
+队列，不含公网、浏览器、声卡或电话。两种 TTS 使用同一段实验参考音频。
 失败样本仍会写入记录。任务退出时上传产物。
+
+2026-11-21 的单张 A100 实验已完成 96 次尝试。[分项与上下文对照](../../docs/latency-results.md#2026-11-21--单张-a100-同机销售管线) · [逐轮记录](results/2026-11-21-a100-loopback-context.jsonl)
+
+## 单张 GPU 并发分项测试
+
+OpenI 训练任务以 `gpu_concurrency_start.py` 启动，使用同一个单卡 CUDA 镜像并挂载
+SenseVoiceSmall、Qwen3-1.7B、CosyVoice3 和 MiniCPM-o 4.5。保留同仓库的
+`settings.run.json` 作为核心模型配置。将四条 16 kHz、单声道、PCM s16le 的合成
+问句放入 `concurrency-fixtures/question-0.pcm` 至 `question-3.pcm`，顺序与
+`settings.context-benchmark.json` 一致。TTS 使用 `settings.compare.json` 的文案。
+
+默认每种模型配置预热 3 次，再按 1、2、4 个同时在途的请求各测 24 次。每波同一时刻
+释放所有请求，等该波完成后再开始下一波。单个模型副本一次接收一个请求，记录队列
+等待、入队至首个有效输出、执行耗时及完成吞吐。MiniCPM-o 以用户停口时间为首音
+起点，记录等待期间缓存的输入和播放断档。时钟、PCM 分块和推理均在 GPU 容器内。
+该结果适用于当前单副本推理接口的并发排队，批推理及多个模型副本需要单独测量。
+
+输出目录保留各阶段的 JSONL 清单、预热、逐次请求、失败原因及每档汇总。PyTorch
+CUDA 显存峰值按进程统计。SenseVoiceSmall 独立子进程的显存不进入主进程分配器统计。
+
+整轮销售测试由 `sales_qwen`、`sales_vox` 阶段运行。可通过 `phases` 数组只选需要补测
+的阶段。模型为同卡的 SenseVoiceSmall、Qwen3-1.7B，搭配 Qwen3-TTS Graph4 或 VoxCPM
+1.5 编译版。每路使用独立销售会话、上下文和内存终端，共用模型副本及各阶段的锁。
+实验直接调用 GPU 模型适配器。正式 GPU WebSocket 入口目前只接纳一通活跃会话。
+
+每档使用相同的四个问句和 0、12、40 对历史，每种用例 2 次。停口阈值为 500 ms，
+沿用真实 Silero VAD 和实时 20 ms 输入。结果保留有效首音、开场首音、整段回复播放
+完成、播放断档、每秒完成会话数、完整转写和达标数。单路基线与两档并发使用相同口径。
+
+11 月 22 日的分项和整轮结果均已归档。 [单卡分项](../../docs/latency-results.md#2026-11-22--单张-a100-分项并发) · [整轮销售并发与 VoxCPM 补测](../../docs/latency-results.md#2026-11-22--单张-a100-整轮销售并发与-voxcpm-补测)

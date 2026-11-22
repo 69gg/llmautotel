@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import struct
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit, urlunsplit
 
 from pipecat.frames.frames import (
@@ -23,14 +23,15 @@ from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.processors.frameworks.rtvi import RTVIObserverParams
 from pipecat.transports.base_transport import BaseTransport, TransportParams
-from pipecat.transports.smallwebrtc.connection import SmallWebRTCConnection
-from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 from pipecat.workers.runner import WorkerRunner
 from websockets.asyncio.client import ClientConnection, connect
 
 from llmautotel.models import AppSettings, TurnLatency
 from llmautotel.playback import SpeechPlaybackSpeed
 from llmautotel.voice import VoiceCallbacks
+
+if TYPE_CHECKING:
+    from pipecat.transports.smallwebrtc.connection import SmallWebRTCConnection
 
 
 def remote_url(settings: AppSettings) -> str:
@@ -220,6 +221,8 @@ class RemoteVoiceSession:
             if self.transport is None:
                 if self.connection is None:
                     raise ValueError("missing_transport")
+                from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+
                 self.transport = SmallWebRTCTransport(
                     self.connection,
                     params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),

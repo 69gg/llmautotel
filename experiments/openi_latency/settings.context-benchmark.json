@@ -1,6 +1,9 @@
 {
   "history_pairs": [0, 12, 40],
   "repeats": 4,
+  "mode": "sales",
+  "opening": "您好，有什么可以帮您？",
+  "instructions": "只根据资料直接回答当前问题。说一两句话，用口语短句。",
   "questions": [
     "订阅一个月多少钱？",
     "它可以帮我做哪些事？",

@@ -1,0 +1,364 @@
+{
+  "recorded_on": "2026-11-17",
+  "method": {
+    "client": "真实Chrome生产网页，页面WebRTC上行注入三段固定中文语音",
+    "measurement": "最后一帧有效输入语音 -> 浏览器远端MediaStream经AudioWorklet检测到有效PCM",
+    "rms_window_ms": 20,
+    "rms_threshold_pcm16": 300,
+    "accuracy_note": "约20ms音频分块精度；不包括实体麦克风、扬声器声学延迟",
+    "gpu_metric": "页面统计，计时在GPU内部，不代表完整终端延迟"
+  },
+  "models": {
+    "asr": "FunAudioLLM/SenseVoiceSmall",
+    "llm": "Qwen/Qwen3-1.7B",
+    "tts": "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+  },
+  "summary": {
+    "n": 5,
+    "mean_browser_ms": 2094.40000000003,
+    "median_browser_ms": 2118.666666666684,
+    "min_browser_ms": 1821.333333333314,
+    "max_browser_ms": 2314.66666666671,
+    "mean_gpu_ms": 1215.7,
+    "mean_additional_path_ms": 878.7000000000302,
+    "stage_means": [
+      {
+        "stage": "endpointing_wait",
+        "ms": 100
+      },
+      {
+        "stage": "transcription",
+        "ms": 99.4
+      },
+      {
+        "stage": "turn_detection",
+        "ms": 9.3
+      },
+      {
+        "stage": "llm_inference",
+        "ms": 204.8
+      },
+      {
+        "stage": "speech_synthesis",
+        "ms": 800.84
+      },
+      {
+        "stage": "pipeline",
+        "ms": 1.3399999999999999
+      }
+    ]
+  },
+  "network_snapshot": {
+    "webrtc_rtt_ms": 49,
+    "inbound_jitter_ms": 3,
+    "mean_jitter_buffer_ms": 63.376190145249836,
+    "scope": "第一通会话累计快照，非每轮拆分"
+  },
+  "rows": [
+    {
+      "sample": 1,
+      "probe_sequence": 3,
+      "question": "多少钱？",
+      "browser_decoded_audio_ms": 2314.66666666671,
+      "buffer_end_to_decoded_audio_ms": 2302.000000000021,
+      "gpu_pipeline_ms": 1135.9,
+      "additional_path_ms": 1178.76666666671,
+      "parts": [
+        {
+          "stage": "endpointing_wait",
+          "duration_ms": 100
+        },
+        {
+          "stage": "transcription",
+          "duration_ms": 118
+        },
+        {
+          "stage": "turn_detection",
+          "duration_ms": 10.1
+        },
+        {
+          "stage": "llm_inference",
+          "duration_ms": 225
+        },
+        {
+          "stage": "speech_synthesis",
+          "duration_ms": 681.7
+        },
+        {
+          "stage": "pipeline",
+          "duration_ms": 1.2
+        }
+      ]
+    },
+    {
+      "sample": 2,
+      "probe_sequence": 4,
+      "question": "它可以做什么？",
+      "browser_decoded_audio_ms": 1982.6666666667165,
+      "buffer_end_to_decoded_audio_ms": 1979.3333333333862,
+      "gpu_pipeline_ms": 1199.4,
+      "additional_path_ms": 783.2666666667164,
+      "parts": [
+        {
+          "stage": "endpointing_wait",
+          "duration_ms": 100
+        },
+        {
+          "stage": "transcription",
+          "duration_ms": 89.1
+        },
+        {
+          "stage": "turn_detection",
+          "duration_ms": 8.6
+        },
+        {
+          "stage": "llm_inference",
+          "duration_ms": 221.5
+        },
+        {
+          "stage": "speech_synthesis",
+          "duration_ms": 778.8
+        },
+        {
+          "stage": "pipeline",
+          "duration_ms": 1.4
+        }
+      ]
+    },
+    {
+      "sample": 3,
+      "probe_sequence": 5,
+      "question": "可以帮我写文章吗？",
+      "browser_decoded_audio_ms": 2234.666666666726,
+      "buffer_end_to_decoded_audio_ms": 2220.666666666773,
+      "gpu_pipeline_ms": 1365.6,
+      "additional_path_ms": 869.0666666667262,
+      "parts": [
+        {
+          "stage": "endpointing_wait",
+          "duration_ms": 100
+        },
+        {
+          "stage": "transcription",
+          "duration_ms": 110.5
+        },
+        {
+          "stage": "turn_detection",
+          "duration_ms": 9.4
+        },
+        {
+          "stage": "llm_inference",
+          "duration_ms": 119.9
+        },
+        {
+          "stage": "speech_synthesis",
+          "duration_ms": 1023.9
+        },
+        {
+          "stage": "pipeline",
+          "duration_ms": 1.9
+        }
+      ]
+    },
+    {
+      "sample": 4,
+      "probe_sequence": 6,
+      "question": "多少钱？",
+      "browser_decoded_audio_ms": 2118.666666666684,
+      "buffer_end_to_decoded_audio_ms": 2114.0000000000327,
+      "gpu_pipeline_ms": 1282.2,
+      "additional_path_ms": 836.4666666666838,
+      "parts": [
+        {
+          "stage": "endpointing_wait",
+          "duration_ms": 100
+        },
+        {
+          "stage": "transcription",
+          "duration_ms": 87.7
+        },
+        {
+          "stage": "turn_detection",
+          "duration_ms": 9
+        },
+        {
+          "stage": "llm_inference",
+          "duration_ms": 232.6
+        },
+        {
+          "stage": "speech_synthesis",
+          "duration_ms": 851.7
+        },
+        {
+          "stage": "pipeline",
+          "duration_ms": 1.1
+        }
+      ]
+    },
+    {
+      "sample": 5,
+      "probe_sequence": 7,
+      "question": "它可以做什么？",
+      "browser_decoded_audio_ms": 1821.333333333314,
+      "buffer_end_to_decoded_audio_ms": 1806.00000000004,
+      "gpu_pipeline_ms": 1095.4,
+      "additional_path_ms": 725.9333333333138,
+      "parts": [
+        {
+          "stage": "endpointing_wait",
+          "duration_ms": 100
+        },
+        {
+          "stage": "transcription",
+          "duration_ms": 91.7
+        },
+        {
+          "stage": "turn_detection",
+          "duration_ms": 9.4
+        },
+        {
+          "stage": "llm_inference",
+          "duration_ms": 225
+        },
+        {
+          "stage": "speech_synthesis",
+          "duration_ms": 668.1
+        },
+        {
+          "stage": "pipeline",
+          "duration_ms": 1.1
+        }
+      ]
+    }
+  ],
+  "failures": [
+    {
+      "probe_sequence": 8,
+      "question": "可以帮我写文章吗？",
+      "timeout_seconds": 22,
+      "outcome": "无转写无回复，随后页面报告GPU语音管线连接或协议失败",
+      "root_cause": "尚未定位"
+    }
+  ],
+  "excluded_attempts": [
+    {
+      "sequences": [
+        1,
+        2
+      ],
+      "reason": "测试音轨调试阶段，无有效上行语音，不计正式样本"
+    },
+    {
+      "sequence": 9,
+      "reason": "连接已因GPU错误关闭，未发起有效通话，不计正式样本"
+    },
+    {
+      "reason": "清理前恢复通话尝试显示连接失败；未定位原因，不计延迟样本"
+    }
+  ],
+  "validation": {
+    "thresholdSensitivity": [
+      {
+        "sequence": 3,
+        "latencies": [
+          {
+            "rms_pcm_threshold": 100,
+            "latency_ms": 1794.6666666667284
+          },
+          {
+            "rms_pcm_threshold": 180,
+            "latency_ms": 2314.66666666671
+          },
+          {
+            "rms_pcm_threshold": 300,
+            "latency_ms": 2314.66666666671
+          }
+        ]
+      },
+      {
+        "sequence": 4,
+        "latencies": [
+          {
+            "rms_pcm_threshold": 100,
+            "latency_ms": 1982.6666666667165
+          },
+          {
+            "rms_pcm_threshold": 180,
+            "latency_ms": 1982.6666666667165
+          },
+          {
+            "rms_pcm_threshold": 300,
+            "latency_ms": 1982.6666666667165
+          }
+        ]
+      },
+      {
+        "sequence": 5,
+        "latencies": [
+          {
+            "rms_pcm_threshold": 100,
+            "latency_ms": 2234.666666666726
+          },
+          {
+            "rms_pcm_threshold": 180,
+            "latency_ms": 2234.666666666726
+          },
+          {
+            "rms_pcm_threshold": 300,
+            "latency_ms": 2234.666666666726
+          }
+        ]
+      },
+      {
+        "sequence": 6,
+        "latencies": [
+          {
+            "rms_pcm_threshold": 100,
+            "latency_ms": 2098.666666666702
+          },
+          {
+            "rms_pcm_threshold": 180,
+            "latency_ms": 2118.666666666684
+          },
+          {
+            "rms_pcm_threshold": 300,
+            "latency_ms": 2118.666666666684
+          }
+        ]
+      },
+      {
+        "sequence": 7,
+        "latencies": [
+          {
+            "rms_pcm_threshold": 100,
+            "latency_ms": 1821.333333333314
+          },
+          {
+            "rms_pcm_threshold": 180,
+            "latency_ms": 1821.333333333314
+          },
+          {
+            "rms_pcm_threshold": 300,
+            "latency_ms": 1821.333333333314
+          }
+        ]
+      }
+    ],
+    "finalError": {
+      "kind": "data",
+      "at": 563144.8000000119,
+      "data": {
+        "label": "rtvi-ai",
+        "type": "server-message",
+        "data": {
+          "type": "error",
+          "message": "GPU 语音管线连接或协议失败，请检查服务。"
+        }
+      }
+    },
+    "contextLatency": {
+      "base": 0.010666666666666666,
+      "output": 0.038
+    }
+  }
+}
