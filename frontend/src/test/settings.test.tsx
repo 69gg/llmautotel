@@ -51,6 +51,36 @@ describe('配置中的密钥处理', () => {
 });
 
 describe('供应商协议与思考参数', () => {
+  it('切换四家实时语音并分别保存模型和音色', async () => {
+    const user = userEvent.setup();
+    const save = vi.spyOn(api, 'saveSettings').mockResolvedValue(fixtureSettings);
+    render(<SettingsPage settings={fixtureSettings} onSave={vi.fn()} />);
+    const pipeline = screen.getByLabelText('处理链路');
+    await user.selectOptions(pipeline, 'qwen_realtime');
+    await user.type(screen.getByLabelText('实时模型'), 'qwen3.5-omni-plus-realtime');
+    await user.type(screen.getByLabelText('实时音色'), 'Tina');
+    await user.selectOptions(pipeline, 'glm_realtime');
+    await user.type(screen.getByLabelText('实时模型'), 'glm-realtime-air');
+    await user.selectOptions(pipeline, 'step_realtime');
+    await user.type(screen.getByLabelText('实时音色'), 'linjiajiejie');
+    await user.selectOptions(pipeline, 'baidu_realtime');
+    await user.selectOptions(screen.getByLabelText('实时模型'), 'audio-realtime-far');
+    await user.selectOptions(pipeline, 'qwen_realtime');
+    expect(screen.getByLabelText('实时模型')).toHaveValue('qwen3.5-omni-plus-realtime');
+    expect(screen.getByLabelText('实时音色')).toHaveValue('Tina');
+    await user.click(screen.getAllByRole('button', { name: '保存配置' })[0]);
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0][0].voice).toMatchObject({
+      pipeline: 'qwen_realtime',
+      realtime: {
+        qwen_realtime: { model: 'qwen3.5-omni-plus-realtime', voice: 'Tina' },
+        glm_realtime: { model: 'glm-realtime-air', voice: '' },
+        step_realtime: { model: '', voice: 'linjiajiejie' },
+        baidu_realtime: { model: 'audio-realtime-far', voice: '' },
+      },
+    });
+  });
+
   it('保存口语风格、语气与低延迟配置，旧版选项仍可使用，保留独立模型和电话配置', async () => {
     const user = userEvent.setup();
     const save = vi.spyOn(api, 'saveSettings').mockResolvedValue(fixtureSettings);

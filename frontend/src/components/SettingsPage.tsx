@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
-import { activeConversation, conversationMode, settingsUpdate, type ConversationMode, type ProviderName, type SecretDrafts, type Settings } from '../types';
+import { activeConversation, cloudRealtimeLabels, conversationMode, isCloudRealtime, settingsUpdate, type CloudRealtimeProvider, type ConversationMode, type ProviderName, type SecretDrafts, type Settings } from '../types';
 import { Icon } from './Icon';
 
 const providers: { name: ProviderName; title: string; description: string; label: string }[] = [
@@ -19,6 +19,9 @@ export function SettingsPage({ settings, onSave }: { settings: Settings; onSave:
 
   const mode = conversationMode(draft);
   const conversation = activeConversation(draft);
+  const pipeline = draft.voice.pipeline ?? 'local';
+  const cloudProvider = isCloudRealtime(pipeline) ? pipeline : undefined;
+  const cloudConfig = cloudProvider ? draft.voice.realtime?.[cloudProvider] : undefined;
 
   function updateMode(value: ConversationMode) {
     setDraft(current => ({ ...current, conversation: { mode: value } }));
@@ -47,6 +50,21 @@ export function SettingsPage({ settings, onSave }: { settings: Settings; onSave:
 
   function updateSecret(name: ProviderName, value: string | null) {
     setSecrets(current => ({ ...current, [name]: value }));
+    setDirty(true);
+    setMessage('');
+  }
+
+  function updateRealtime(provider: CloudRealtimeProvider, field: 'model' | 'voice', value: string) {
+    setDraft(current => ({
+      ...current,
+      voice: {
+        ...current.voice,
+        realtime: {
+          ...current.voice.realtime,
+          [provider]: { model: '', voice: '', ...current.voice.realtime?.[provider], [field]: value },
+        },
+      },
+    }));
     setDirty(true);
     setMessage('');
   }
@@ -105,8 +123,15 @@ export function SettingsPage({ settings, onSave }: { settings: Settings; onSave:
     <section className="config-section" aria-labelledby="voice-heading">
       <div className="section-heading"><span className="section-index">03</span><div><h2 id="voice-heading">语音节奏与响应</h2><p>调整停口确认和首段合成；耗时目标作为测试参照。</p></div></div>
       <div className="form-content">
-        <label className="field"><span>处理链路</span><select aria-label="处理链路" value={draft.voice.pipeline ?? 'local'} onChange={event => updateVoice('pipeline', event.target.value)}><option value="local">服务器编排 · 独立模型 API</option><option value="gpu">GPU 编排 · 音频长连接</option><option value="seed_realtime">火山 Seed-Realtime</option></select></label>
-        {draft.voice.pipeline === 'seed_realtime' && <label className="field"><span>Seed-Realtime 音色</span><input aria-label="Seed-Realtime 音色" required value={draft.voice.seed_realtime_voice ?? ''} onChange={event => updateVoice('seed_realtime_voice', event.target.value)} /></label>}
+        <label className="field"><span>处理链路</span><select aria-label="处理链路" value={pipeline} onChange={event => updateVoice('pipeline', event.target.value)}><option value="local">服务器编排 · 独立模型 API</option><option value="gpu">GPU 编排 · 音频长连接</option><option value="seed_realtime">火山 Seed-Realtime</option>{Object.entries(cloudRealtimeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        {pipeline === 'seed_realtime' && <label className="field"><span>Seed-Realtime 音色</span><input aria-label="Seed-Realtime 音色" required value={draft.voice.seed_realtime_voice ?? ''} onChange={event => updateVoice('seed_realtime_voice', event.target.value)} /></label>}
+        {cloudProvider && <div className="field-pair">
+          <label className="field"><span>实时模型</span>{cloudProvider === 'baidu_realtime'
+            ? <select value={cloudConfig?.model || 'audio-realtime-near'} onChange={event => updateRealtime(cloudProvider, 'model', event.target.value)}><option value="audio-realtime-near">Pro · 近场</option><option value="audio-realtime-far">Pro · 远场</option></select>
+            : <input maxLength={128} value={cloudConfig?.model ?? ''} placeholder="留空使用默认模型" onChange={event => updateRealtime(cloudProvider, 'model', event.target.value)} />}</label>
+          <label className="field"><span>实时音色</span><input maxLength={128} value={cloudConfig?.voice ?? ''} placeholder="留空使用默认音色" onChange={event => updateRealtime(cloudProvider, 'voice', event.target.value)} /></label>
+          {cloudProvider === 'baidu_realtime' && <small>百度 Pro 由用户先开口，业务提示词总长上限为 2500 字符。</small>}
+        </div>}
         <label className="field"><span>播放语速 <em>倍</em></span><input aria-label="播放语速" type="number" min={0.8} max={1.5} step={0.05} value={draft.voice.playback_speed ?? 1} onChange={event => updateVoice('playback_speed', Number(event.target.value))} /><small>保留原音调；1 为原速，1.15 为稍快。保存后下一通生效。</small></label>
         <div className="field-pair"><label className="field"><span>合成断句</span><select aria-label="合成断句" value={draft.voice.response_chunking ?? 'first_clause'} onChange={event => updateVoice('response_chunking', event.target.value)}><option value="first_clause">首段短句（低延迟）</option><option value="sentence">完整句子（旧版）</option></select></label><label className="field"><span>首段最少字数</span><input aria-label="首段最少字数" type="number" min={4} max={40} step={1} value={draft.voice.first_clause_min_chars ?? 8} onChange={event => updateVoice('first_clause_min_chars', Number(event.target.value))} /><small>达到字数且遇到中文分句边界后合成，不在金额或型号中间截断。</small></label></div>
         <div className="field-pair"><label className="field"><span>停口确认 <em>秒</em></span><input aria-label="停口确认" type="number" min={0.1} max={3} step={0.05} value={draft.voice.vad_stop_seconds} onChange={event => updateVoice('vad_stop_seconds', Number(event.target.value))} /><small>较短的等待更灵敏，也可能拆开自然停顿。已有值会保留。</small></label><label className="field"><span>响应目标 <em>毫秒</em></span><input aria-label="响应目标" type="number" min={100} max={10000} step={100} value={draft.voice.response_target_ms ?? 1000} onChange={event => updateVoice('response_target_ms', Number(event.target.value))} /><small>最终按停口到终端首段有效语音测量。实际速度取决于模型、网络与设备。</small></label></div>

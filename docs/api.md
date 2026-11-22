@@ -41,6 +41,10 @@ API 根地址必须使用 HTTP / HTTPS、有效端口，不包含 URL 凭据、�
 
 网页语音未完成连接的预留槽位默认 30 秒后释放，可通过 `LLMAUTOTEL_CONNECTION_TIMEOUT_SECONDS` 配置。电话使用各 provider 的拨号、媒体或回执超时，该环境变量不控制电话。正常退出会结束活动会话；意外终止后再次启动会将未结束的历史标为 `failed` / `server_restarted`。
 
+## 端到端实时语音配置
+
+`voice.pipeline` 可选 `qwen_realtime`、`glm_realtime`、`step_realtime`、`baidu_realtime`。`voice.realtime` 可按这些键配置 `{ "model": "...", "voice": "..." }`，每个字段最多 128 字符，省略或留空使用厂商默认值。网页与原生电话仍要求当前模式的产品资料和适用的销售目标，使用厂商实时连接时可留空独立 ASR、LLM、TTS。密钥由服务端环境提供。 [供应商配置](providers.md#端到端实时语音)
+
 ## 电话 provider 配置
 
 `settings.telephony` 包含 `public_base_url` 和四组独立 provider。全部默认 `enabled=false`、`inbound_enabled=false`。总开关开启且启用接听后，原生后台开始监听；云接收认证路由回调，不自动外呼。读取配置不发起连接。`inbound_numbers` 是接听号码字符串数组，原生允许空、云必须填写。密码、云凭据及各 token 回读均只提供 `字段名_set`；省略凭据保留，`null` 清除，省略整个 telephony 或 provider 保留已存配置。
@@ -72,5 +76,7 @@ API 根地址必须使用 HTTP / HTTPS、有效端口，不包含 URL 凭据、�
 详细记录和摘要的 `latencies` 默认为空数组，旧历史可直接读取。每项包含 `sequence`、`kind`（`opening/reply`）、`timestamp`、`total_ms`、`target_ms` 和 `parts`（`stage/duration_ms`）。浏览器实时事件为 `{type:"latency",entry:...}`。阶段使用 Pipecat 的稳定键，如 `endpointing_wait`、`transcription`、`llm_inference`、`speech_synthesis`、`output_transport`、`pipeline`；可能包含工具、回合判断或分句耗时。只写耗时，不写模型上下文或密钥。
 
 `basis` 默认为 `pipeline`。`seed_realtime` 条目使用 `seed_first_text`、`seed_synthesis_started`、`seed_first_pcm` 标记相邻火山事件的间隔。`streaming_asr_ms` 为同一回合的识别首字至最终转写，独立于 `total_ms`，缺少匹配的事件时为空。火山的首 PCM 合计起点为发送开场请求或收到 `response.created`。
+
+`basis=cloud_realtime` 的 `parts` 使用 `realtime_first_pcm`，从发送开场请求或接收厂商停口事件计至收到首个 PCM。没有停口事件时使用 `response.created`。这四家的 `streaming_asr_ms` 为空。
 
 开场与回复分开，未输出的回合不记录零耗时。范围仅到服务端开始输出；正常回复目标最终按用户停口到终端首段有效语音验收，不能把这个统计当作设备已达标。云托管平台没有相同媒体事件，保持空数组。配置和测量边界见 [语音管线](voice.md)。

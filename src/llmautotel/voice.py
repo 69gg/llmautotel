@@ -315,11 +315,14 @@ class VoiceSession:
         """运行到挂断、断开或模型失败，始终释放模型客户端。"""
         if self._reason is not None:
             return self._reason
-        if self._settings.voice.pipeline in {"gpu", "seed_realtime"}:
-            if self._settings.voice.pipeline == "seed_realtime":
+        pipeline = self._settings.voice.pipeline
+        if pipeline != "local":
+            if pipeline == "seed_realtime":
                 from llmautotel.seed_realtime import SeedRealtimeSession as remote_session
-            else:
+            elif pipeline == "gpu":
                 from llmautotel.remote_voice import RemoteVoiceSession as remote_session
+            else:
+                from llmautotel.cloud_realtime import CloudRealtimeSession as remote_session
             self._remote_runtime = remote_session(
                 self._connection, self._settings, self._callbacks, transport=self._transport
             )

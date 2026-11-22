@@ -4,6 +4,18 @@ export type ThinkingMode = 'enabled' | 'disabled';
 export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'max';
 export type TelephonyProviderName = 'asterisk' | 'freeswitch' | 'aliyun' | 'tencent';
 export type ConversationMode = 'consultation' | 'sales';
+export const cloudRealtimeLabels = {
+  qwen_realtime: '阿里云 Qwen Realtime',
+  glm_realtime: '智谱 GLM Realtime',
+  step_realtime: '阶跃 StepAudio Realtime',
+  baidu_realtime: '百度端到端语音 Pro',
+} as const;
+export type CloudRealtimeProvider = keyof typeof cloudRealtimeLabels;
+export type VoicePipeline = 'local' | 'gpu' | 'seed_realtime' | CloudRealtimeProvider;
+
+export function isCloudRealtime(pipeline: VoicePipeline | undefined): pipeline is CloudRealtimeProvider {
+  return pipeline !== undefined && Object.hasOwn(cloudRealtimeLabels, pipeline);
+}
 export interface ConversationConfig { product_info: string; instructions: string; opening: string }
 export interface TelephonyProviderSettings {
   enabled: boolean;
@@ -42,7 +54,7 @@ export interface Settings {
   asr: ProviderSettings & { protocol: AudioProtocol; language: string };
   llm: ProviderSettings & { thinking: ThinkingMode | null; reasoning_effort: ReasoningEffort | null };
   tts: ProviderSettings & { protocol: AudioProtocol; voice: string; sample_rate: number; instructions: string; streaming_input: boolean };
-  voice: { pipeline?: 'local' | 'gpu' | 'seed_realtime'; seed_realtime_voice?: string; playback_speed?: number; vad_start_seconds: number; vad_stop_seconds: number; vad_confidence: number; response_chunking: 'first_clause' | 'sentence'; first_clause_min_chars: number; response_target_ms: number };
+  voice: { pipeline?: VoicePipeline; seed_realtime_voice?: string; realtime?: Partial<Record<CloudRealtimeProvider, { model: string; voice: string }>>; playback_speed?: number; vad_start_seconds: number; vad_stop_seconds: number; vad_confidence: number; response_chunking: 'first_clause' | 'sentence'; first_clause_min_chars: number; response_target_ms: number };
   telephony: TelephonySettings;
 }
 
@@ -68,7 +80,7 @@ export interface TurnLatency {
   total_ms: number;
   target_ms: number;
   parts: { stage: string; duration_ms: number }[];
-  basis?: 'pipeline' | 'seed_realtime';
+  basis?: 'pipeline' | 'seed_realtime' | 'cloud_realtime';
   streaming_asr_ms?: number | null;
 }
 
@@ -159,7 +171,7 @@ export function conversationConfigured(settings: Settings): boolean {
 }
 
 export function voiceModelsConfigured(settings: Settings): boolean {
-  if (settings.voice.pipeline === 'seed_realtime') return true;
+  if (settings.voice.pipeline === 'seed_realtime' || isCloudRealtime(settings.voice.pipeline)) return true;
   const required = [settings.asr.base_url, settings.llm.base_url, settings.llm.model, settings.tts.base_url];
   if (settings.asr.protocol !== 'deepseek') required.push(settings.asr.model);
   if (settings.tts.protocol !== 'deepseek') required.push(settings.tts.model, settings.tts.voice);

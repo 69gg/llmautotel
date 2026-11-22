@@ -97,6 +97,21 @@ WAV multipart、独立接口路径和鉴权、SSE 文本、任意音色、分块
 - [MiMo TTS](https://mimo.mi.com/docs/zh-CN/quick-start/usage-guide/audio/speech-synthesis-v2.5)
 - [DeepSeek 首次调用](https://api-docs.deepseek.com/zh-cn/)
 
+## 端到端实时语音
+
+应用服务器为每通网页或原生电话建立一条厂商 WebSocket，发送当前咨询或销售模式的业务提示词和通话 PCM，接收转写与回复音频。四家共用原有播放、打断和通话记录。设置页的“处理链路”决定本通使用的厂商，“实时模型”和“实时音色”按厂商保存，留空时使用下表默认值。
+
+| 厂商 | `voice.pipeline` | 默认模型 | 默认音色 | 服务进程环境变量 |
+| --- | --- | --- | --- | --- |
+| [阿里云 Qwen](https://help.aliyun.com/zh/model-studio/realtime) | `qwen_realtime` | `qwen3.8-omni-flash-realtime` | `Tina` | `DASHSCOPE_API_KEY`、`QWEN_REALTIME_WORKSPACE_ID` |
+| [智谱 GLM](https://docs.bigmodel.cn/cn/guide/models/sound-and-video/glm-realtime) | `glm_realtime` | `glm-realtime-flash` | `tongtong` | `ZHIPUAI_API_KEY` |
+| [阶跃 StepAudio](https://platform.stepfun.com/docs/zh/api-reference/realtime/chat) | `step_realtime` | `stepaudio-3-realtime-preview` | `linjiajiejie` | `STEPFUN_API_KEY` |
+| [百度端到端语音 Pro](https://ai.baidu.com/ai-doc/SPEECH/nmcytnwei) | `baidu_realtime` | `audio-realtime-near` | `8003` | `BAIDU_SPEECH_API_KEY` |
+
+Qwen 使用北京地域百炼工作空间域名，填写工作空间 ID 和对应的 API Key。智谱的固定开场白上限为 1024 字符。百度 Pro 也可选远场 `audio-realtime-far`，由用户先开口，产品资料、话术和应用生成的规则合计最多 2500 字符。
+
+原生电话和网页共用这些模型选项。服务密钥从运行环境读取，不进入工作台配置和通话记录。systemd 部署使用 `/etc/llmautotel/service.env`，本机运行可通过 shell 导出变量。音频流及耗时口径见 [语音管线](voice.md#qwen-glm-stepaudio-和百度端到端语音)。
+
 ## 电话 provider 与模型 provider
 
 模型配置和电话线路配置独立。Asterisk／FreeSWITCH 的双向 PCM 使用本章同一组 ASR、文本模型和 TTS，MiMo／DeepSeek 等接入无需按线路重写；电话编解码与采样率转换由 PBX 和公共传输处理。阿里云／腾讯云首版托管语音只复用文本模型，不能据此声称三组本机语音服务均在云平台运行。云模型网关继续沿用当前 LLM 配置、零重试、思考开关及不设置 token 上限，平台提供的模型名和 system 提示不能覆盖本机当前咨询或销售模式的快照。入口与认证见 [云电话 provider](telephony-cloud.md)。

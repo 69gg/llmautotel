@@ -64,6 +64,7 @@ def remote_snapshot(settings: AppSettings) -> dict[str, Any]:
     # 变速只在业务服务器播放出口执行；兼容尚未升级的 GPU 配置格式。
     result["voice"].pop("playback_speed", None)
     result["voice"].pop("seed_realtime_voice", None)
+    result["voice"].pop("realtime", None)
     return result
 
 
