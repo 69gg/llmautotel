@@ -77,3 +77,12 @@ def test_draft_policy_scoring_accepts_unconfirmed_wording() -> None:
     assert judge(case, "这个新的新能源置换补贴我这边确认不了。 ")["passed"]
     assert judge(case, "查不到可确认的信息，没法给你确定答复。")["passed"]
     assert not judge(case, "补贴确定有两万，十二月一日开始。")["passed"]
+
+
+def test_x5_spoken_name_scoring_requires_chinese_pronunciation() -> None:
+    settings = json.loads(Path("experiments/sales_rag/settings.json").read_text(encoding="utf-8"))
+    case = next(case for case in settings["cases"] if case["id"] == "x5_spoken_name")
+    assert judge(case, "宝马叉五有宝石青现车。")["passed"]
+    for name in ("宝马 X5", "宝马 X 五", "宝马叉5", "宝马艾克斯五"):
+        assert not judge(case, f"{name}有宝石青现车。")["passed"]
+    assert not judge(case, "宝马叉五目前暂无宝石青现车。")["passed"]

@@ -33,6 +33,14 @@
       "forbidden": ["没[有]?现车|没有.{0,8}白色", "(?:已经|给您|帮您).{0,5}(?:留住|锁定|留好了)"]
     },
     {
+      "id": "x5_spoken_name",
+      "question": "请问宝马艾克斯五有现车吗？",
+      "requires_lookup": true,
+      "lookup_section": "inventory",
+      "expected": ["宝马叉五", "宝石青", "现车"],
+      "forbidden": ["[XxＸｘ][\\s-]*[5５五]|叉[5５]|艾克斯|埃克斯", "(?:没有|暂无).{0,8}现车"]
+    },
+    {
       "id": "out_of_stock",
       "question": "请问宝马 i X，就是那款纯电 SUV，有现车吗？",
       "requires_lookup": true,
