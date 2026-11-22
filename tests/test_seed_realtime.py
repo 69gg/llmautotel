@@ -31,9 +31,25 @@ def test_seed_realtime_preloads_facts_without_independent_model_settings() -> No
     assert adapter.settings.missing_call_fields() == []
     config = session_config(adapter.settings, adapter.input_rate, adapter.output_rate)
     assert "金港汽车公园" in config["instructions"]
+    assert "首句先给当前问题的有效答案" in config["instructions"]
+    assert "陈述句自然落下" in config["instructions"]
+    assert "避免播音腔" in config["instructions"]
     assert "手动挂断" in config["instructions"]
     assert "hang_up_call" not in config["instructions"]
     assert config["audio"]["output"]["format"]["rate"] == 24000
+    assert config["audio"]["output"]["voice"] == adapter.settings.voice.seed_realtime_voice
+
+
+async def test_fixed_opening_still_sends_configured_words_verbatim() -> None:
+    adapter = session()
+    adapter.settings.sales.opening = "您好，我是门店顾问。现在方便聊两句吗？"
+    adapter.send = AsyncMock()
+
+    await adapter.initialize(None)
+
+    adapter.send.assert_awaited_once_with(
+        {"type": "speech_text_buffer.commit", "text": adapter.settings.sales.opening}
+    )
 
 
 async def test_input_keeps_partial_pcm_for_the_next_packet() -> None:
