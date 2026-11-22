@@ -228,24 +228,23 @@ class CloudRealtimeSession(RemoteVoiceSession):
             return
         await self.state("listening")
         if self.provider in {"qwen_realtime", "step_realtime"}:
-            if self.provider == "step_realtime":
-                opening = self.settings.active_conversation.opening.strip()
-                prompt = (
-                    f"请只说这句固定开场白：{opening}"
-                    if opening
-                    else "对话刚接通，请按系统指令简短开场。"
+            opening = self.settings.active_conversation.opening.strip()
+            prompt = (
+                f"请只说这句固定开场白：{opening}"
+                if opening
+                else "对话刚接通，请按系统指令简短开场。"
+            )
+            await self.send(
+                event_payload(
+                    self.provider,
+                    "conversation.item.create",
+                    item={
+                        "type": "message",
+                        "role": "user",
+                        "content": [{"type": "input_text", "text": prompt}],
+                    },
                 )
-                await self.send(
-                    event_payload(
-                        self.provider,
-                        "conversation.item.create",
-                        item={
-                            "type": "message",
-                            "role": "user",
-                            "content": [{"type": "input_text", "text": prompt}],
-                        },
-                    )
-                )
+            )
             self.opening_at = perf_counter()
             await self.send(event_payload(self.provider, "response.create"))
         self.initialized = True

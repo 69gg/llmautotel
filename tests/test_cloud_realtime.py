@@ -130,11 +130,16 @@ async def test_websocket_audio_and_playback_confirmation(
             session.socket = await connecting
             session.reader = asyncio.create_task(session.receive())
             await session.initialize(None)
-            if provider == "step_realtime":
+            if provider in {"qwen_realtime", "step_realtime"}:
                 item = json.loads(await server.recv())
                 assert item["type"] == "conversation.item.create"
-                assert "您好，欢迎咨询" in item["item"]["content"][0]["text"]
-            if provider in {"step_realtime", "qwen_realtime"}:
+                assert item["item"] == {
+                    "type": "message",
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "请只说这句固定开场白：您好，欢迎咨询。"}
+                    ],
+                }
                 assert json.loads(await server.recv())["type"] == "response.create"
 
             upstream = bytes(640)
