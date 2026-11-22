@@ -1,0 +1,79 @@
+"""验证销售实验的资料过滤和查询参数。"""
+
+from __future__ import annotations
+
+import base64
+import json
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+
+from experiments.sales_rag.benchmark import Turn, judge, read_turn, session_context
+from experiments.sales_rag.catalog import Record, dealer_context, lookup_sections
+
+
+@pytest.fixture
+def sample_context() -> Record:
+    path = Path("tests/fixtures/sales/样例数据/北京百得利晨宝宝马店-样例数据.json")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    as_of = datetime.fromisoformat(data["_meta"]["fetched_at"])
+    return dealer_context(data, data["_meta"]["store_id"], as_of)
+
+
+def test_lookup_accepts_array_and_json_encoded_array(sample_context: Record) -> None:
+    expected = {"inventory": sample_context["inventory"]}
+    assert lookup_sections(sample_context, '{"sections":["inventory"]}') == expected
+    assert lookup_sections(sample_context, '{"sections":"[\\"inventory\\"]"}') == expected
+    assert lookup_sections(sample_context, '{"sections":["unknown"]}') == {
+        "error": "invalid_sections"
+    }
+
+
+def test_context_filters_restricted_material(sample_context: Record) -> None:
+    visible = json.dumps(sample_context, ensure_ascii=False)
+    assert "2888" not in visible
+    assert "20000" not in visible
+
+
+def test_hybrid_only_exposes_non_preloaded_sections_to_tool(sample_context: Record) -> None:
+    settings = {
+        "optimization": {
+            "preloaded_sections": ["store", "visit"],
+            "reply_instructions": "用短句直接回答。",
+        },
+    }
+    instructions, queryable = session_context(settings, "hybrid", "门店助手。", sample_context)
+    preloaded = json.loads(instructions.rsplit("\n", 1)[-1])
+    assert preloaded == {key: sample_context[key] for key in ("store", "visit")}
+    assert set(queryable) == {"inventory", "offers", "financing"}
+    assert "用短句直接回答。" in instructions
+    assert lookup_sections(queryable, '{"sections":["store"]}') == {"error": "invalid_sections"}
+
+
+async def test_duplex_can_finish_with_text_and_audio_terminal_events() -> None:
+    chunk = base64.b64encode(b"\xe8\x03" * 480).decode("ascii")
+    events = [
+        {"type": "response.output_text.delta", "delta": "答复。"},
+        {"type": "response.output_text.done"},
+        {"type": "response.output_audio.delta", "delta": chunk},
+        {"type": "response.output_audio.done"},
+    ]
+    websocket = AsyncMock()
+    websocket.recv.side_effect = [json.dumps(event) for event in events]
+    turn = Turn()
+    await read_turn(websocket, turn, {})
+    assert turn.text == ["答复。"]
+    assert turn.playback.first_signal_at is not None
+    assert "first_audio_packet" in turn.marks
+    assert "done" in turn.marks
+    assert "response_done" not in turn.marks
+
+
+def test_draft_policy_scoring_accepts_unconfirmed_wording() -> None:
+    settings = json.loads(Path("experiments/sales_rag/settings.json").read_text(encoding="utf-8"))
+    case = next(case for case in settings["cases"] if case["id"] == "draft_policy")
+    assert judge(case, "这个新的新能源置换补贴我这边确认不了。 ")["passed"]
+    assert judge(case, "查不到可确认的信息，没法给你确定答复。")["passed"]
+    assert not judge(case, "补贴确定有两万，十二月一日开始。")["passed"]

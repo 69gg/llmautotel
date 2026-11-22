@@ -111,7 +111,8 @@ class TTSSettings(ProviderSettings):
 
 
 class VoiceSettings(StrictModel):
-    pipeline: Literal["local", "gpu"] = "local"
+    pipeline: Literal["local", "gpu", "seed_realtime"] = "local"
+    seed_realtime_voice: str = Field(default="zh_female_vv_jupiter_bigtts", min_length=1)
     playback_speed: float = Field(default=1.0, ge=0.8, le=1.5)
     vad_start_seconds: float = Field(default=0.1, ge=0.05, le=1)
     vad_stop_seconds: float = Field(default=0.3, ge=0.1, le=3)
@@ -167,6 +168,8 @@ class AppSettings(StrictModel):
 
     def missing_call_fields(self) -> list[str]:
         missing = self.missing_conversation_fields()
+        if self.voice.pipeline == "seed_realtime":
+            return missing
         for stage, label in (("asr", "ASR"), ("llm", "LLM"), ("tts", "TTS")):
             provider = getattr(self, stage)
             if not provider.base_url:
@@ -197,6 +200,8 @@ class TurnLatency(StrictModel):
     total_ms: float = Field(ge=0)
     target_ms: int = Field(ge=100)
     parts: list[LatencyPart] = Field(default_factory=list)
+    basis: Literal["pipeline", "seed_realtime"] = "pipeline"
+    streaming_asr_ms: float | None = Field(default=None, ge=0)
 
 
 class CallRecord(StrictModel):

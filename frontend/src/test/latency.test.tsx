@@ -72,3 +72,18 @@ it('分别显示分句等待和请求后合成，并兼容原来无法拆分的�
   expect(screen.getByText('分句与合成 TTS')).toBeVisible();
   expect(screen.getByText('430.0 ms')).toBeVisible();
 });
+
+it('显示火山各阶段和单列的流式 ASR，不使用停口至终端首音的参照', () => {
+  render(<LatencyDetails entries={[{ ...reply, basis: 'seed_realtime', streaming_asr_ms: 1200, parts: [
+    { stage: 'seed_first_text', duration_ms: 100 },
+    { stage: 'seed_synthesis_started', duration_ms: 300 },
+    { stage: 'seed_first_pcm', duration_ms: 1000 },
+  ] }]} expandLatest />);
+  expect(screen.getByText('回复 · 火山首个 PCM')).toBeVisible();
+  expect(screen.getByText('到回复首字')).toBeVisible();
+  expect(screen.getByText('到语音合成开始')).toBeVisible();
+  expect(screen.getByText('到首个 PCM 音频块')).toBeVisible();
+  expect(screen.getByText(/流式 ASR.*1200\.0 ms/)).toBeVisible();
+  expect(screen.getByText(/收到火山回复开始事件/)).toBeVisible();
+  expect(screen.queryByText(/参照/)).not.toBeInTheDocument();
+});

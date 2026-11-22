@@ -63,6 +63,7 @@ def remote_snapshot(settings: AppSettings) -> dict[str, Any]:
     result["voice"]["pipeline"] = "local"
     # 变速只在业务服务器播放出口执行；兼容尚未升级的 GPU 配置格式。
     result["voice"].pop("playback_speed", None)
+    result["voice"].pop("seed_realtime_voice", None)
     return result
 
 
@@ -75,10 +76,10 @@ class _RelayInput(FrameProcessor):
         await super().process_frame(frame, direction)
         if isinstance(frame, InputAudioRawFrame):
             if self.owner.initialized:
-                if frame.sample_rate != 16000 or frame.num_channels != 1:
-                    await self.owner.fail("GPU 管线输入音频格式无效。")
+                if frame.sample_rate != self.owner.input_rate or frame.num_channels != 1:
+                    await self.owner.fail("实时管线输入音频格式无效。")
                 else:
-                    await self.owner.send(frame.audio)
+                    await self.owner.send_audio(frame.audio)
             return
         await self.push_frame(frame, direction)
 
@@ -93,14 +94,14 @@ class _RelayOutput(FrameProcessor):
         if isinstance(frame, TTSTextFrame) and "gpu_drain" in frame.metadata:
             generation = frame.metadata["gpu_generation"]
             if generation == self.owner.generation:
-                await self.owner.send(
-                    {"type": "played", "id": frame.metadata["gpu_drain"], "generation": generation}
-                )
+                await self.owner.played(frame.metadata["gpu_drain"], generation)
         await self.push_frame(frame, direction)
 
 
 class RemoteVoiceSession:
     """一通会话一条鉴权 WebSocket，音频沿用原传输的排队和打断。"""
+
+    input_rate = 16000
 
     def __init__(
         self,
@@ -127,6 +128,36 @@ class RemoteVoiceSession:
                 await self.socket.send(
                     message if isinstance(message, bytes) else json.dumps(message)
                 )
+
+    @property
+    def output_rate(self) -> int:
+        return self.settings.tts.sample_rate
+
+    async def send_audio(self, audio: bytes) -> None:
+        await self.send(audio)
+
+    async def played(self, marker: str, generation: int) -> None:
+        await self.send({"type": "played", "id": marker, "generation": generation})
+
+    async def emit(self, event: dict[str, Any]) -> None:
+        if self.worker is not None:
+            await self.worker.rtvi.send_server_message(event)
+
+    async def state(self, state: str) -> None:
+        await self.callbacks.on_state(state)
+        await self.emit({"type": "state", "state": state})
+
+    async def transcript(self, entry: dict[str, Any]) -> None:
+        await self.callbacks.on_message(
+            entry["role"], entry["text"], entry["interrupted"], entry["timestamp"]
+        )
+        await self.emit({"type": "transcript", "entry": entry})
+
+    async def drain(self, marker: str) -> None:
+        await self.input.push_frame(TTSStoppedFrame())
+        frame = TTSTextFrame("", aggregated_by="sentence")
+        frame.metadata.update(gpu_drain=marker, gpu_generation=self.generation)
+        await self.input.push_frame(frame)
 
     async def initialize(self, source: Any) -> None:
         if self.initialized or self.reason is not None:
@@ -162,24 +193,14 @@ class RemoteVoiceSession:
                     await self.input.push_frame(InterruptionFrame())
                 elif kind == "drain":
                     if event["generation"] == self.generation:
-                        await self.input.push_frame(TTSStoppedFrame())
-                        frame = TTSTextFrame("", aggregated_by="sentence")
-                        frame.metadata.update(gpu_drain=event["id"], gpu_generation=self.generation)
-                        await self.input.push_frame(frame)
+                        await self.drain(event["id"])
                 elif kind == "audio-start":
                     if event["generation"] == self.generation:
                         await self.input.push_frame(TTSStartedFrame())
                 elif kind == "state":
-                    await self.callbacks.on_state(event["state"])
-                    if self.worker is not None:
-                        await self.worker.rtvi.send_server_message(event)
+                    await self.state(event["state"])
                 elif kind == "transcript":
-                    entry = event["entry"]
-                    await self.callbacks.on_message(
-                        entry["role"], entry["text"], entry["interrupted"], entry["timestamp"]
-                    )
-                    if self.worker is not None:
-                        await self.worker.rtvi.send_server_message(event)
+                    await self.transcript(event["entry"])
                 elif kind == "latency":
                     entry = TurnLatency.model_validate(event["entry"])
                     if self.callbacks.on_latency is not None:
@@ -204,20 +225,27 @@ class RemoteVoiceSession:
         except Exception:
             await self.fail("GPU 语音管线连接或协议失败，请检查服务。")
 
+    async def connect_provider(self) -> ClientConnection:
+        key = self.settings.llm.api_key
+        return await connect(
+            remote_url(self.settings),
+            additional_headers={
+                "Authorization": "Bearer " + (key.get_secret_value() if key else "")
+            },
+            open_timeout=self.settings.llm.timeout_seconds,
+            max_size=1024 * 1024,
+            max_queue=16,
+            compression=None,
+            proxy=None,
+        )
+
+    startup_error = "GPU 语音管线启动失败，请检查地址、令牌和服务状态。"
+
     async def run(self) -> str:
         try:
-            key = self.settings.llm.api_key
-            self.socket = await connect(
-                remote_url(self.settings),
-                additional_headers={
-                    "Authorization": "Bearer " + (key.get_secret_value() if key else "")
-                },
-                open_timeout=self.settings.llm.timeout_seconds,
-                max_size=1024 * 1024,
-                max_queue=16,
-                compression=None,
-                proxy=None,
-            )
+            self.socket = await self.connect_provider()
+            if self.reason is not None:
+                return self.reason
             if self.transport is None:
                 if self.connection is None:
                     raise ValueError("missing_transport")
@@ -239,7 +267,7 @@ class RemoteVoiceSession:
             self.worker = PipelineWorker(
                 pipeline,
                 params=PipelineParams(
-                    audio_in_sample_rate=16000, audio_out_sample_rate=self.settings.tts.sample_rate
+                    audio_in_sample_rate=self.input_rate, audio_out_sample_rate=self.output_rate
                 ),
                 rtvi_observer_params=RTVIObserverParams(
                     user_llm_enabled=False, system_logs_enabled=False, metrics_enabled=False
@@ -266,7 +294,7 @@ class RemoteVoiceSession:
         except asyncio.CancelledError:
             raise
         except Exception:
-            await self.fail("GPU 语音管线启动失败，请检查地址、令牌和服务状态。")
+            await self.fail(self.startup_error)
         finally:
             if self.socket is not None:
                 await self.socket.close()

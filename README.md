@@ -100,6 +100,8 @@ SQLite 默认保存在 `data/app.sqlite3`，目录权限 `0700`、文件权限 `
 
 - 技术需求规格书、4S 店数据字典和流程图见 [需求资料](docs/sales-requirements/)。
 - 销售话术、模拟对话和门店样例见 [业务模拟测试数据](tests/fixtures/sales/)。
+- 网页销售演示可选择火山 Seed-Realtime，启动配置与公网语音验收见 [服务器部署记录](docs/server-deployment.md#2026-11-22-seed-realtime-销售演示)。
+- Seed-Realtime 和 Seeduplex 的门店资料策略、实测时延和复跑命令见 [火山语音销售策略复测](docs/latency-results.md#2026-11-22--火山语音销售策略复测)。
 
 ## 开发环境
 

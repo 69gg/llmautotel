@@ -71,4 +71,6 @@ API 根地址必须使用 HTTP / HTTPS、有效端口，不包含 URL 凭据、�
 
 详细记录和摘要的 `latencies` 默认为空数组，旧历史可直接读取。每项包含 `sequence`、`kind`（`opening/reply`）、`timestamp`、`total_ms`、`target_ms` 和 `parts`（`stage/duration_ms`）。浏览器实时事件为 `{type:"latency",entry:...}`。阶段使用 Pipecat 的稳定键，如 `endpointing_wait`、`transcription`、`llm_inference`、`speech_synthesis`、`output_transport`、`pipeline`；可能包含工具、回合判断或分句耗时。只写耗时，不写模型上下文或密钥。
 
+`basis` 默认为 `pipeline`。`seed_realtime` 条目使用 `seed_first_text`、`seed_synthesis_started`、`seed_first_pcm` 标记相邻火山事件的间隔。`streaming_asr_ms` 为同一回合的识别首字至最终转写，独立于 `total_ms`，缺少匹配的事件时为空。火山的首 PCM 合计起点为发送开场请求或收到 `response.created`。
+
 开场与回复分开，未输出的回合不记录零耗时。范围仅到服务端开始输出；正常回复目标最终按用户停口到终端首段有效语音验收，不能把这个统计当作设备已达标。云托管平台没有相同媒体事件，保持空数组。配置和测量边界见 [语音管线](voice.md)。

@@ -42,7 +42,7 @@ export interface Settings {
   asr: ProviderSettings & { protocol: AudioProtocol; language: string };
   llm: ProviderSettings & { thinking: ThinkingMode | null; reasoning_effort: ReasoningEffort | null };
   tts: ProviderSettings & { protocol: AudioProtocol; voice: string; sample_rate: number; instructions: string; streaming_input: boolean };
-  voice: { pipeline?: 'local' | 'gpu'; playback_speed?: number; vad_start_seconds: number; vad_stop_seconds: number; vad_confidence: number; response_chunking: 'first_clause' | 'sentence'; first_clause_min_chars: number; response_target_ms: number };
+  voice: { pipeline?: 'local' | 'gpu' | 'seed_realtime'; seed_realtime_voice?: string; playback_speed?: number; vad_start_seconds: number; vad_stop_seconds: number; vad_confidence: number; response_chunking: 'first_clause' | 'sentence'; first_clause_min_chars: number; response_target_ms: number };
   telephony: TelephonySettings;
 }
 
@@ -68,6 +68,8 @@ export interface TurnLatency {
   total_ms: number;
   target_ms: number;
   parts: { stage: string; duration_ms: number }[];
+  basis?: 'pipeline' | 'seed_realtime';
+  streaming_asr_ms?: number | null;
 }
 
 export interface CallRecord {
@@ -157,6 +159,7 @@ export function conversationConfigured(settings: Settings): boolean {
 }
 
 export function voiceModelsConfigured(settings: Settings): boolean {
+  if (settings.voice.pipeline === 'seed_realtime') return true;
   const required = [settings.asr.base_url, settings.llm.base_url, settings.llm.model, settings.tts.base_url];
   if (settings.asr.protocol !== 'deepseek') required.push(settings.asr.model);
   if (settings.tts.protocol !== 'deepseek') required.push(settings.tts.model, settings.tts.voice);

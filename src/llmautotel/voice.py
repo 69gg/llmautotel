@@ -136,7 +136,10 @@ class FinalTranscriptUserTurnStopStrategy(SpeechTimeoutUserTurnStopStrategy):
             await self.trigger_user_turn_stopped()
 
 
-def sales_prompt(settings: AppSettings) -> str:
+_MANUAL_ENDING = "当前通话由用户手动挂断。用户要求结束时简短道别，不声称已经挂断。\n"
+
+
+def sales_prompt(settings: AppSettings, *, auto_hangup: bool = True) -> str:
     """让销售目标建立在已配置事实之上，并约束语音回复长度。"""
     sales = settings.sales
     opening_rule = (
@@ -157,17 +160,18 @@ def sales_prompt(settings: AppSettings) -> str:
         "不要调查用户的用途、使用场景、频率、职业或痛点；"
         "不要问‘您平时用它干什么’、‘主要用来学习还是工作’或类似需求调查问题。"
         "用户主动提供需求时可以据此介绍相关价值，不再追问用途。"
-        "拒绝目标行动与直接结束按下方工具规则处理，告别不追加推销。\n"
+        "拒绝目标行动与直接结束按下方结束规则处理，告别不追加推销。\n"
     )
     style = direct_style if sales.style == "direct" else _CONVERSATIONAL_SALES_POLICY
+    ending_rule = sales_hangup_policy(sales.style) if auto_hangup else _MANUAL_ENDING
     return (
         "你是一名通过语音交流的 AI 销售助手。使用简体中文，自然、礼貌、简洁地对话。\n"
         "优先回应用户最新的话。不要输出 Markdown、列表或舞台指示。\n"
         f"{_SPOKEN_DELIVERY_POLICY}{style}"
         f"{_CONVERSATION_CONTEXT_POLICY}"
         "首次明确拒绝目标行动时最多温和挽留一次，不持续施压；"
-        "再次明确拒绝目标行动或直接要求结束时尊重其意愿，告别后挂断。\n"
-        f"{sales_hangup_policy(sales.style)}"
+        "再次明确拒绝目标行动或直接要求结束时尊重其意愿并道别。\n"
+        f"{ending_rule}"
         f"{opening_rule}\n\n"
         f"销售目标：\n{sales.goal}\n\n"
         f"产品资料：\n{sales.product_info}\n\n"
@@ -175,7 +179,7 @@ def sales_prompt(settings: AppSettings) -> str:
     )
 
 
-def consultation_prompt(settings: AppSettings) -> str:
+def consultation_prompt(settings: AppSettings, *, auto_hangup: bool = True) -> str:
     """来电答疑按本通产品资料和咨询要求回答，不沿用销售配置。"""
     consultation = settings.consultation
     opening_rule = (
@@ -184,6 +188,7 @@ def consultation_prompt(settings: AppSettings) -> str:
         else "仅在对话中尚无用户发言时主动说一句简短欢迎语，邀请用户咨询产品；"
         "不主动罗列卖点。已有用户发言时直接回应问题，不补欢迎语。"
     )
+    ending_rule = CONSULTATION_HANGUP_POLICY if auto_hangup else _MANUAL_ENDING
     return (
         "你是一名通过语音接待来电的 AI 产品咨询助手。使用简体中文，自然、礼貌、简洁地对话。\n"
         f"{_SPOKEN_DELIVERY_POLICY}"
@@ -197,18 +202,18 @@ def consultation_prompt(settings: AppSettings) -> str:
         "资料未说明或不足以判断时，明确说明暂无法确认，不编造功能、费用、优惠、"
         "服务保证或操作结果；不承诺转接、修改订单等没有实际工具支持的动作。\n"
         f"{_CONVERSATION_CONTEXT_POLICY}"
-        f"{CONSULTATION_HANGUP_POLICY}"
+        f"{ending_rule}"
         f"{opening_rule}\n\n"
         f"产品资料：\n{consultation.product_info}\n\n"
         f"咨询回复要求：\n{consultation.instructions}"
     )
 
 
-def conversation_prompt(settings: AppSettings) -> str:
+def conversation_prompt(settings: AppSettings, *, auto_hangup: bool = True) -> str:
     return (
-        sales_prompt(settings)
+        sales_prompt(settings, auto_hangup=auto_hangup)
         if settings.conversation.mode == "sales"
-        else consultation_prompt(settings)
+        else consultation_prompt(settings, auto_hangup=auto_hangup)
     )
 
 
@@ -310,10 +315,12 @@ class VoiceSession:
         """运行到挂断、断开或模型失败，始终释放模型客户端。"""
         if self._reason is not None:
             return self._reason
-        if self._settings.voice.pipeline == "gpu":
-            from llmautotel.remote_voice import RemoteVoiceSession
-
-            self._remote_runtime = RemoteVoiceSession(
+        if self._settings.voice.pipeline in {"gpu", "seed_realtime"}:
+            if self._settings.voice.pipeline == "seed_realtime":
+                from llmautotel.seed_realtime import SeedRealtimeSession as remote_session
+            else:
+                from llmautotel.remote_voice import RemoteVoiceSession as remote_session
+            self._remote_runtime = remote_session(
                 self._connection, self._settings, self._callbacks, transport=self._transport
             )
             return await self._remote_runtime.run()
