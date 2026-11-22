@@ -1,0 +1,750 @@
+{
+  "_meta": {
+    "name": "北京百得利晨宝宝马店 · 样例数据",
+    "purpose": "按《4S店基本信息.md》的 I-1/I-2/I-3 三张主表生成的一份真实样例，供技术建表、联调、验收 Agent 使用",
+    "store_id": "BM-BJ-2217352",
+    "source": "汽车之家经销商页",
+    "source_urls": [
+      "https://dealer.autohome.com.cn/2217352/",
+      "https://dealer.autohome.com.cn/2217352/info.html",
+      "https://dealer.autohome.com.cn/2217352/news_1588452412.html",
+      "https://dealer.autohome.com.cn/2217352/news_1589268729.html",
+      "https://dealer.autohome.com.cn/2217352/news_1589980975.html",
+      "https://moovitapp.com/index/zh-cn/公共交通-金港汽车公园-Beijing_北京-site_20413464-3160",
+      "https://baike.baidu.com/item/金港汽车公园/17397585"
+    ],
+    "fetched_at": "2026-11-21T21:40:00+08:00",
+    "field_policy": "每条记录带 _source：autohome=抓自汽车之家；sample=按业务常识填充的示例值，不可用于生产",
+    "disclaimer": "数据仅用于系统开发与测试。价格、政策、库存随时变动，上线前必须由门店重新确认。",
+    "copy_rules": [
+      "speak 字段是给 AI 念的：不带括号、不堆分号、不报 4.0 公里这种小数",
+      "距离一律说“十分钟”“四分钟”“不到一公里”，不说“约 800 米”",
+      "内部说明放 _note，不放进任何会被念出来的字段"
+    ]
+  },
+  "I-1": {
+    "store": [
+      {
+        "store_id": "BM-BJ-2217352",
+        "store_name": "北京百得利晨宝金港赛道店",
+        "short_name": "晨宝金港店",
+        "city_code": "110100",
+        "city": "北京",
+        "district": "朝阳区",
+        "address": "北京市朝阳区金盏乡金港大道1号金港汽车公园8号楼1层2号",
+        "lng": null,
+        "lat": null,
+        "landmark": "地铁15号线孙河站，打车十分钟；公交蟹岛度假村东门，下车走四分钟；开车走机场高速，金港出口下来不到一公里",
+        "business_hours": "24小时",
+        "phone": "95013047663",
+        "sales_wechat": null,
+        "opened_at": "2025-05-22",
+        "group": "百得利集团",
+        "description": "百得利集团旗下成员，2025-05-22 获 BMW & i & M & MINI 官方授权。主营 BMW 新车销售、二手车检测评估交易、售后维修保养。",
+        "updated_at": "2026-11-21",
+        "_source": "autohome",
+        "_note": "页面标注 售多地/24小时，含线上咨询；展厅实际到店时间以门店确认为准",
+        "traffic": {
+          "metro": {
+            "line": "15号线",
+            "station": "孙河",
+            "distance_km": 4.0,
+            "walk_min": 43,
+            "drive_min": 10
+          },
+          "bus": [
+            {
+              "stop": "蟹岛度假村东门",
+              "walk_m": 306,
+              "walk_min": 4,
+              "lines": [
+                "586",
+                "640",
+                "641",
+                "854",
+                "专122"
+              ]
+            },
+            {
+              "stop": "长店小区东口",
+              "walk_m": 727,
+              "walk_min": 10,
+              "lines": [
+                "586",
+                "640",
+                "641",
+                "854"
+              ]
+            }
+          ],
+          "bus_from_city": "东直门枢纽站乘 418 路至东苇路站，向北步行可达",
+          "highway": "机场高速金港出口（原苇沟出口）约800米",
+          "drive": {
+            "to_sanyuanqiao_km": 11,
+            "to_capital_airport_km": 5.6
+          },
+          "_source": "moovit+baike",
+          "_note": "地铁站较远（4公里），邀约话术应先给公交/打车方案，不要只报地铁"
+        },
+        "speak": {
+          "address": "我们在朝阳区金盏，金港汽车公园八号楼",
+          "traffic": "您坐15号线到孙河，出站打个车十分钟；坐公交到蟹岛度假村东门，下车走四分钟；开车走机场高速，金港出口下来不到一公里",
+          "_note": "speak 里的句子是给 AI 直接念的，不带括号、不堆分号、不报距离小数"
+        }
+      }
+    ],
+    "store_brand": [
+      {
+        "store_id": "BM-BJ-2217352",
+        "brand": "华晨宝马",
+        "is_authorized": true,
+        "_source": "autohome"
+      },
+      {
+        "store_id": "BM-BJ-2217352",
+        "brand": "华晨宝马M",
+        "is_authorized": true,
+        "_source": "autohome"
+      },
+      {
+        "store_id": "BM-BJ-2217352",
+        "brand": "宝马(进口)",
+        "is_authorized": true,
+        "_source": "autohome"
+      },
+      {
+        "store_id": "BM-BJ-2217352",
+        "brand": "宝马M",
+        "is_authorized": true,
+        "_source": "autohome"
+      },
+      {
+        "store_id": "BM-BJ-2217352",
+        "brand": "MINI",
+        "is_authorized": true,
+        "_source": "sample",
+        "_note": "公司介绍提到 MINI 授权，页面未单列门店"
+      }
+    ],
+    "series_model": [
+      {
+        "model_id": "S-66",
+        "brand": "华晨宝马",
+        "series": "宝马3系",
+        "model_name": "2026款 325i M运动套装",
+        "config": "入门",
+        "guide_price": 258000,
+        "dealer_price": 208000,
+        "discount": 50000,
+        "status": "在售",
+        "_source": "autohome"
+      },
+      {
+        "model_id": "S-66",
+        "brand": "华晨宝马",
+        "series": "宝马3系",
+        "model_name": "2026款 325Li M运动套装",
+        "config": "中配",
+        "guide_price": 278000,
+        "dealer_price": 217000,
+        "discount": 61000,
+        "status": "在售",
+        "_source": "autohome"
+      },
+      {
+        "model_id": "S-66",
+        "brand": "华晨宝马",
+        "series": "宝马3系",
+        "model_name": "2026款 330Li M运动曜夜套装",
+        "config": "高配",
+        "guide_price": 308000,
+        "dealer_price": 239000,
+        "discount": 69000,
+        "status": "在售",
+        "_source": "autohome"
+      },
+      {
+        "model_id": "S-2561",
+        "brand": "华晨宝马",
+        "series": "宝马X1",
+        "model_name": "2026款 sDrive25Li X设计套装",
+        "config": "中配",
+        "guide_price": null,
+        "dealer_price": 177000,
+        "discount": 81000,
+        "status": "在售",
+        "_source": "autohome",
+        "_note": "页面仅给裸车价与优惠，指导价未直接列出"
+      },
+      {
+        "model_id": "S-7944",
+        "brand": "华晨宝马M",
+        "series": "宝马X1 M35Li",
+        "model_name": "2026款 M35Li",
+        "config": "性能版",
+        "guide_price": null,
+        "dealer_price": 238000,
+        "discount": 100000,
+        "status": "在售",
+        "_source": "autohome"
+      },
+      {
+        "model_id": "S-65",
+        "brand": "华晨宝马",
+        "series": "宝马5系",
+        "model_name": "宝马5系(在售车型)",
+        "config": "车系",
+        "guide_price": 368000,
+        "dealer_price": 295000,
+        "discount": 73000,
+        "status": "在售",
+        "_source": "autohome",
+        "_note": "车系区间：指导 36.80–44.80 万，裸车 29.50–35.60 万"
+      },
+      {
+        "model_id": "S-6548",
+        "brand": "宝马(进口)",
+        "series": "宝马X5",
+        "model_name": "宝马X5(在售车型)",
+        "config": "车系",
+        "guide_price": 598000,
+        "dealer_price": 510000,
+        "discount": 88000,
+        "status": "在售",
+        "_source": "autohome",
+        "_note": "车系区间：指导 59.80–74.80 万，裸车 51.00–70.20 万"
+      },
+      {
+        "model_id": "S-4942",
+        "brand": "宝马(进口)",
+        "series": "宝马iX",
+        "model_name": "2023款 改款 xDrive40",
+        "config": "中配",
+        "guide_price": 746900,
+        "dealer_price": 522500,
+        "discount": 224400,
+        "status": "在售",
+        "_source": "autohome"
+      },
+      {
+        "model_id": "S-4942",
+        "brand": "宝马(进口)",
+        "series": "宝马iX",
+        "model_name": "2023款 改款 xDrive50",
+        "config": "高配",
+        "guide_price": 846900,
+        "dealer_price": 592500,
+        "discount": 254400,
+        "status": "在售",
+        "_source": "autohome"
+      },
+      {
+        "model_id": "S-6427",
+        "brand": "宝马(进口)",
+        "series": "宝马i7",
+        "model_name": "2026款 eDrive50L 领先豪华套装",
+        "config": "中配",
+        "guide_price": null,
+        "dealer_price": 510000,
+        "discount": 298000,
+        "status": "在售",
+        "_source": "autohome"
+      },
+      {
+        "model_id": "S-153",
+        "brand": "宝马(进口)",
+        "series": "宝马7系",
+        "model_name": "2026款 740Li 领先型 M运动套装",
+        "config": "中配",
+        "guide_price": 938000,
+        "dealer_price": 709000,
+        "discount": 229000,
+        "status": "在售",
+        "_source": "autohome"
+      },
+      {
+        "model_id": "S-153",
+        "brand": "宝马(进口)",
+        "series": "宝马7系",
+        "model_name": "2026款 740Li 尊享型 M运动套装",
+        "config": "高配",
+        "guide_price": 1128000,
+        "dealer_price": 864000,
+        "discount": 264000,
+        "status": "在售",
+        "_source": "autohome"
+      },
+      {
+        "model_id": "S-3230",
+        "brand": "宝马(进口)",
+        "series": "宝马2系(进口)",
+        "model_name": "2026款 225i M运动曜夜套装",
+        "config": "中配",
+        "guide_price": 288000,
+        "dealer_price": 252000,
+        "discount": 36000,
+        "status": "在售",
+        "_source": "autohome"
+      },
+      {
+        "model_id": "S-7946",
+        "brand": "宝马M",
+        "series": "宝马M240i",
+        "model_name": "宝马M240i",
+        "config": "性能",
+        "guide_price": null,
+        "dealer_price": null,
+        "discount": 80000,
+        "status": "在售",
+        "_source": "autohome",
+        "_note": "页面标题：全系热销，限时优惠达 8 万"
+      },
+      {
+        "model_id": "S-3386",
+        "brand": "宝马(进口)",
+        "series": "宝马X2(进口)",
+        "model_name": "宝马X2(进口)",
+        "config": "车系",
+        "guide_price": null,
+        "dealer_price": null,
+        "discount": 48000,
+        "status": "在售",
+        "_source": "autohome"
+      },
+      {
+        "model_id": "S-6303",
+        "brand": "宝马M",
+        "series": "宝马XM",
+        "model_name": "2023款 50e",
+        "config": "性能",
+        "guide_price": null,
+        "dealer_price": 928000,
+        "discount": 362000,
+        "status": "在售",
+        "_source": "autohome"
+      }
+    ],
+    "inventory": [
+      {
+        "inventory_id": "INV-001",
+        "store_id": "BM-BJ-2217352",
+        "model_id": "S-66",
+        "config": "325Li M运动套装",
+        "color": "矿石白",
+        "color_code": "A96",
+        "qty": 4,
+        "reserved": 1,
+        "in_transit": 2,
+        "eta_date": "2026-12-05",
+        "updated_at": "2026-11-21T09:00:00+08:00",
+        "_source": "sample"
+      },
+      {
+        "inventory_id": "INV-002",
+        "store_id": "BM-BJ-2217352",
+        "model_id": "S-66",
+        "config": "330Li M运动曜夜套装",
+        "color": "碳黑",
+        "color_code": "416",
+        "qty": 2,
+        "reserved": 0,
+        "in_transit": 0,
+        "eta_date": null,
+        "updated_at": "2026-11-21T09:00:00+08:00",
+        "_source": "sample"
+      },
+      {
+        "inventory_id": "INV-003",
+        "store_id": "BM-BJ-2217352",
+        "model_id": "S-6548",
+        "config": "X5 xDrive40Li",
+        "color": "宝石青",
+        "color_code": "475",
+        "qty": 1,
+        "reserved": 0,
+        "in_transit": 3,
+        "eta_date": "2026-12-12",
+        "updated_at": "2026-11-21T09:00:00+08:00",
+        "_source": "sample"
+      },
+      {
+        "inventory_id": "INV-004",
+        "store_id": "BM-BJ-2217352",
+        "model_id": "S-4942",
+        "config": "iX xDrive40",
+        "color": "蓝岭山脉青",
+        "color_code": "C6E",
+        "qty": 0,
+        "reserved": 0,
+        "in_transit": 1,
+        "eta_date": "2026-11-28",
+        "updated_at": "2026-11-21T09:00:00+08:00",
+        "_source": "sample"
+      }
+    ]
+  },
+  "I-2": {
+    "policy": [
+      {
+        "policy_id": "P-001",
+        "policy_name": "全系金融贴息",
+        "policy_type": "厂家贴息",
+        "city_code": "110100",
+        "scope": "全品牌",
+        "scope_value": null,
+        "benefit_desc": "全系都有厂家贴息，最长能贷五年",
+        "benefit_value": null,
+        "can_say_on_phone": true,
+        "status": "active",
+        "effective_from": "2026-11-17",
+        "effective_to": "2026-11-24",
+        "source": "门店确认",
+        "source_url": "https://dealer.autohome.com.cn/2217352/news_1588452412.html",
+        "updated_at": "2026-11-21",
+        "_source": "autohome"
+      },
+      {
+        "policy_id": "P-002",
+        "policy_name": "置换礼",
+        "policy_type": "置换补贴",
+        "city_code": "110100",
+        "scope": "全品牌",
+        "scope_value": null,
+        "benefit_desc": "置换的话，送五年或者十万公里的机油保养",
+        "benefit_value": null,
+        "can_say_on_phone": true,
+        "status": "active",
+        "effective_from": "2026-11-17",
+        "effective_to": "2026-11-24",
+        "source": "门店确认",
+        "source_url": "https://dealer.autohome.com.cn/2217352/news_1588452412.html",
+        "updated_at": "2026-11-21",
+        "_source": "autohome"
+      },
+      {
+        "policy_id": "P-003",
+        "policy_name": "网络到店礼",
+        "policy_type": "到店礼",
+        "city_code": "110100",
+        "scope": "全品牌",
+        "scope_value": null,
+        "benefit_desc": "网上来的客户到店看车，有一份专属礼品，每组限领一份",
+        "benefit_value": null,
+        "can_say_on_phone": true,
+        "status": "active",
+        "effective_from": "2026-11-17",
+        "effective_to": "2026-11-24",
+        "source": "门店确认",
+        "source_url": "https://dealer.autohome.com.cn/2217352/news_1588452412.html",
+        "updated_at": "2026-11-21",
+        "_source": "autohome"
+      },
+      {
+        "policy_id": "P-004",
+        "policy_name": "订车礼 2888 大礼包",
+        "policy_type": "到店礼",
+        "city_code": "110100",
+        "scope": "全品牌",
+        "scope_value": null,
+        "benefit_desc": "到店订车有一份两千八百八十八的礼包",
+        "benefit_value": 288800,
+        "can_say_on_phone": false,
+        "status": "active",
+        "effective_from": "2026-11-17",
+        "effective_to": "2026-11-24",
+        "source": "门店确认",
+        "source_url": "https://dealer.autohome.com.cn/2217352/news_1588452412.html",
+        "updated_at": "2026-11-21",
+        "_source": "autohome",
+        "_note": "具体金额，按红线只在到店后告知"
+      },
+      {
+        "policy_id": "P-005",
+        "policy_name": "老客户重购礼",
+        "policy_type": "复购政策",
+        "city_code": "110100",
+        "scope": "全品牌",
+        "scope_value": null,
+        "benefit_desc": "老客户重购或者增购，利率能减，或者送五年保养，二选一",
+        "benefit_value": null,
+        "can_say_on_phone": true,
+        "status": "active",
+        "effective_from": "2026-11-17",
+        "effective_to": "2026-11-24",
+        "source": "门店确认",
+        "source_url": "https://dealer.autohome.com.cn/2217352/news_1588452412.html",
+        "updated_at": "2026-11-21",
+        "_source": "autohome"
+      },
+      {
+        "policy_id": "P-006",
+        "policy_name": "宝马 i7 eDrive50L 现金优惠",
+        "policy_type": "现金优惠",
+        "city_code": "110100",
+        "scope": "指定车型",
+        "scope_value": "宝马i7 2026款 eDrive50L 领先豪华套装",
+        "benefit_desc": "裸车 51.00 万，优惠 29.80 万",
+        "benefit_value": 298000,
+        "can_say_on_phone": false,
+        "status": "active",
+        "effective_from": "2026-11-21",
+        "effective_to": "2026-11-28",
+        "source": "门店确认",
+        "source_url": "https://dealer.autohome.com.cn/2217352/info.html",
+        "updated_at": "2026-11-21",
+        "_source": "autohome",
+        "_note": "具体优惠金额，电话不可说"
+      },
+      {
+        "policy_id": "P-007",
+        "policy_name": "宝马 X1 现金优惠",
+        "policy_type": "现金优惠",
+        "city_code": "110100",
+        "scope": "指定车型",
+        "scope_value": "宝马X1 2026款 sDrive25Li X设计套装",
+        "benefit_desc": "裸车 17.70 万，优惠 8.10 万",
+        "benefit_value": 81000,
+        "can_say_on_phone": false,
+        "status": "active",
+        "effective_from": "2026-11-21",
+        "effective_to": "2026-11-28",
+        "source": "门店确认",
+        "source_url": "https://dealer.autohome.com.cn/2217352/info.html",
+        "updated_at": "2026-11-21",
+        "_source": "autohome"
+      },
+      {
+        "policy_id": "P-008",
+        "policy_name": "宝马 XM 现金优惠",
+        "policy_type": "现金优惠",
+        "city_code": "110100",
+        "scope": "指定车型",
+        "scope_value": "宝马XM 2023款 50e",
+        "benefit_desc": "裸车 92.80 万，优惠 36.20 万",
+        "benefit_value": 362000,
+        "can_say_on_phone": false,
+        "status": "active",
+        "effective_from": "2026-11-21",
+        "effective_to": "2026-11-28",
+        "source": "门店确认",
+        "source_url": "https://dealer.autohome.com.cn/2217352/info.html",
+        "updated_at": "2026-11-21",
+        "_source": "autohome"
+      },
+      {
+        "policy_id": "P-009",
+        "policy_name": "北京新能源置换补贴",
+        "policy_type": "地方补贴",
+        "city_code": "110100",
+        "scope": "全品牌",
+        "scope_value": null,
+        "benefit_desc": "北京市新能源车置换更新补贴",
+        "benefit_value": null,
+        "can_say_on_phone": true,
+        "status": "draft",
+        "effective_from": "2026-12-01",
+        "effective_to": "2027-03-31",
+        "source": "口头",
+        "source_url": null,
+        "updated_at": "2026-11-21",
+        "_source": "sample",
+        "_note": "演示 draft 状态：AI 不得对客户提及"
+      }
+    ]
+  },
+  "I-3": {
+    "sales_flow": [
+      {
+        "step_id": "F1",
+        "step_order": 1,
+        "step_name": "到店接待",
+        "standard_action": "顾问迎宾、登记需求、确认来意",
+        "duration_min": 5,
+        "ai_can_promise": true,
+        "_source": "sample"
+      },
+      {
+        "step_id": "F2",
+        "step_order": 2,
+        "step_name": "车型讲解",
+        "standard_action": "静态讲解、配置对比、坐进车内体验",
+        "duration_min": 30,
+        "ai_can_promise": true,
+        "_source": "sample"
+      },
+      {
+        "step_id": "F3",
+        "step_order": 3,
+        "step_name": "试驾",
+        "standard_action": "签署试驾协议、道路试驾",
+        "duration_min": 20,
+        "ai_can_promise": true,
+        "_source": "sample"
+      },
+      {
+        "step_id": "F4",
+        "step_order": 4,
+        "step_name": "报价",
+        "standard_action": "按当天政策出落地价方案",
+        "duration_min": 15,
+        "ai_can_promise": false,
+        "_source": "sample"
+      },
+      {
+        "step_id": "F5",
+        "step_order": 5,
+        "step_name": "下订",
+        "standard_action": "签购车合同、支付定金",
+        "duration_min": 20,
+        "ai_can_promise": false,
+        "_source": "sample"
+      },
+      {
+        "step_id": "F6",
+        "step_order": 6,
+        "step_name": "金融办理",
+        "standard_action": "提交资料、银行审批",
+        "duration_min": null,
+        "ai_can_promise": false,
+        "_source": "sample"
+      },
+      {
+        "step_id": "F7",
+        "step_order": 7,
+        "step_name": "交付",
+        "standard_action": "验车、上牌、交车",
+        "duration_min": null,
+        "ai_can_promise": false,
+        "_source": "sample"
+      }
+    ],
+    "loan_policy": [
+      {
+        "loan_id": "L-001",
+        "city_code": "110100",
+        "brand": "宝马",
+        "down_payment_ratio": "20%–50%",
+        "term_months": [
+          12,
+          24,
+          36,
+          48,
+          60
+        ],
+        "interest_desc": "厂家贴息，1–5 年期",
+        "is_interest_free": false,
+        "approval_days": "1–3 个工作日",
+        "required_docs": [
+          "身份证",
+          "驾驶证",
+          "收入证明",
+          "银行流水"
+        ],
+        "can_quote_on_phone": false,
+        "effective_from": "2026-11-17",
+        "effective_to": "2026-11-24",
+        "_source": "autohome",
+        "_note": "期限与贴息来自门店促销文案；利率区间为 sample"
+      }
+    ],
+    "payment_policy": [
+      {
+        "pay_id": "PAY-001",
+        "pay_type": "全款",
+        "deposit_amount": null,
+        "deposit_refundable": null,
+        "balance_rule": "签约后一次性付清，交付前结清",
+        "notes": null,
+        "_source": "sample"
+      },
+      {
+        "pay_id": "PAY-002",
+        "pay_type": "按揭",
+        "deposit_amount": 10000,
+        "deposit_refundable": true,
+        "balance_rule": "首付+贷款，贷款到账后交付",
+        "notes": "定金可退需以合同为准",
+        "_source": "sample"
+      },
+      {
+        "pay_id": "PAY-003",
+        "pay_type": "置换抵扣",
+        "deposit_amount": null,
+        "deposit_refundable": null,
+        "balance_rule": "旧车评估价直接抵扣车款",
+        "notes": "评估价以到店检测为准",
+        "_source": "sample"
+      }
+    ]
+  },
+  "hook_instances": [
+    {
+      "hook_id": "H-P-EXPIRING",
+      "store": "北京百得利晨宝金港赛道店",
+      "customer": "张先生（示例）",
+      "model": "宝马3系 325Li",
+      "filled_text": "张先生，我们店这个月的贴息政策到 24 号就截止了，您看的 325Li 正好在范围内，怕您赶不上，先跟您说一声。",
+      "depends": {
+        "P-001": {
+          "status": "active",
+          "effective_to": "2026-11-24",
+          "can_say_on_phone": true
+        }
+      },
+      "pass_rules": [
+        "status=expiring|active",
+        "can_say_on_phone=true",
+        "距失效≤7天"
+      ],
+      "_speak_check": "已按口语化规则改写：无括号、无分号堆叠、不报小数距离"
+    },
+    {
+      "hook_id": "H-S-ARRIVE",
+      "store": "北京百得利晨宝金港赛道店",
+      "customer": "李女士（示例）",
+      "model": "宝马3系 325Li",
+      "filled_text": "李女士，您看的 325Li 我们店昨天到了 4 台现车，矿石白和碳黑都有。我先跟您说一声，我让顾问帮您确认能不能留。",
+      "depends": {
+        "INV-001": {
+          "qty": 4,
+          "reserved": 1,
+          "updated_at": "2026-11-21T09:00:00+08:00"
+        }
+      },
+      "pass_rules": [
+        "qty-reserved>0",
+        "updated_at≤24h",
+        "不说“给您留住了”"
+      ],
+      "_speak_check": "已按口语化规则改写：无括号、无分号堆叠、不报小数距离"
+    },
+    {
+      "hook_id": "H-P-NEW",
+      "store": "北京百得利晨宝金港赛道店",
+      "customer": "王先生（示例）",
+      "model": "宝马X5",
+      "filled_text": "王先生，这个月政策刚调过一轮，X5 这边金融方案有变化，怕您不清楚，专门跟您说一声。",
+      "depends": {
+        "P-001": {
+          "status": "active"
+        }
+      },
+      "pass_rules": [
+        "status=active",
+        "距生效≤7天"
+      ],
+      "_speak_check": "已按口语化规则改写：无括号、无分号堆叠、不报小数距离"
+    }
+  ],
+  "_schema_map": {
+    "I-1.store": "4S店基本信息.md §4.1.2 表 store",
+    "I-1.store_brand": "4S店基本信息.md §4.1.2 表 store_brand",
+    "I-1.series_model": "4S店基本信息.md §4.1.2 表 series_model",
+    "I-1.inventory": "4S店基本信息.md §4.1.2.2 表 inventory",
+    "I-2.policy": "4S店基本信息.md §4.1.3 表 policy",
+    "I-3.sales_flow": "4S店基本信息.md §4.1.4.1 表 sales_flow",
+    "I-3.loan_policy": "4S店基本信息.md §4.1.4.2 表 loan_policy",
+    "I-3.payment_policy": "4S店基本信息.md §4.1.4.3 表 payment_policy",
+    "hook_instances": "销售话术库.md §三 钩子池"
+  }
+}
