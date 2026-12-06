@@ -276,6 +276,10 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
     async def active_call(request: Request) -> CallRecord | None:
         return await request.app.state.sessions.active_record()
 
+    @app.get("/api/calls/active/list")
+    async def active_calls(request: Request) -> list[CallRecord]:
+        return await request.app.state.sessions.active_records()
+
     @app.get("/api/calls")
     async def list_calls(request: Request) -> list[dict[str, Any]]:
         return await request.app.state.store.list_calls()

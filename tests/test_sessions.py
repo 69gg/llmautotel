@@ -28,7 +28,7 @@ def configured_settings() -> AppSettings:
     )
 
 
-def test_call_configuration_snapshot_history_and_single_active(tmp_path: Path) -> None:
+def test_call_configuration_snapshot_history_and_concurrent_active(tmp_path: Path) -> None:
     runtime = RuntimeConfig(data_dir=tmp_path, frontend_dir=tmp_path / "no-ui")
     with TestClient(create_app(runtime)) as client:
         assert client.post("/api/calls").status_code == 422
@@ -37,37 +37,55 @@ def test_call_configuration_snapshot_history_and_single_active(tmp_path: Path) -
         assert first.status_code == 201
         assert "ASR_SECRET" not in first.text and "LLM_SECRET" not in first.text
         call_id = first.json()["call"]["id"]
-        assert client.post("/api/calls").status_code == 409
         assert client.delete(f"/api/calls/{call_id}").status_code == 409
         updated = configured_settings()
         updated.sales.goal = "另一个目标"
         client.put("/api/settings", json=updated.private())
+        # 并发开启第二通对话，两通各自保留启动时的配置快照
+        second = client.post("/api/calls")
+        assert second.status_code == 201
+        second_id = second.json()["call"]["id"]
+        assert second_id != call_id
         assert client.get(f"/api/calls/{call_id}").json()["settings"]["sales"]["goal"] == "订阅产品"
+        assert second.json()["call"]["settings"]["sales"]["goal"] == "另一个目标"
+        active_list = client.get("/api/calls/active/list").json()
+        assert {item["id"] for item in active_list} == {call_id, second_id}
         ended = client.post(f"/api/calls/{call_id}/end")
         assert ended.json()["status"] == "ended"
         assert ended.json()["end_reason"] == "user_hangup"
-        assert client.get("/api/calls/active").json() is None
         assert client.post(f"/api/calls/{call_id}/end").json() == ended.json()
-        second = client.post("/api/calls")
-        assert second.status_code == 201
-        assert second.json()["call"]["settings"]["sales"]["goal"] == "另一个目标"
-        client.post(f"/api/calls/{second.json()['call']['id']}/end")
+        # 结束第一通不影响进行中的第二通
+        assert client.get("/api/calls/active").json()["id"] == second_id
+        client.post(f"/api/calls/{second_id}/end")
+        assert client.get("/api/calls/active").json() is None
+        assert client.get("/api/calls/active/list").json() == []
         assert len(client.get("/api/calls").json()) == 2
         assert client.delete(f"/api/calls/{call_id}").status_code == 204
         assert client.get(f"/api/calls/{call_id}").status_code == 404
 
 
-async def test_simultaneous_starts_reserve_only_one_call(tmp_path: Path) -> None:
+async def test_simultaneous_starts_support_concurrency_and_respect_limit(tmp_path: Path) -> None:
     store = Store(tmp_path)
     await store.save_settings(configured_settings())
-    manager = SessionManager(store)
-    results = await asyncio.gather(manager.start(), manager.start(), return_exceptions=True)
-    assert sum(isinstance(result, dict) for result in results) == 1
-    assert (
-        sum(isinstance(result, HTTPException) and result.status_code == 409 for result in results)
-        == 1
+    manager = SessionManager(store, max_concurrent_calls=2)
+    results = await asyncio.gather(
+        manager.start(account="llmautotel"),
+        manager.start(account="showcase"),
+        manager.start(account="showcase"),
+        return_exceptions=True,
     )
+    started = [result for result in results if isinstance(result, dict)]
+    rejected = [
+        result
+        for result in results
+        if isinstance(result, HTTPException) and result.status_code == 409
+    ]
+    assert len(started) == 2
+    assert len(rejected) == 1
+    assert started[0]["call"]["id"] != started[1]["call"]["id"]
+    assert len(await manager.active_records()) == 2
     await manager.close()
+    assert await manager.active_records() == []
 
 
 def test_ice_reaches_client_and_transport_without_persisting_relay_credentials(

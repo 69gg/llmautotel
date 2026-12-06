@@ -1,4 +1,4 @@
-"""单活跃会话管理、WebRTC 协商和记录生命周期。"""
+"""多会话并发管理、WebRTC 协商和记录生命周期。"""
 
 from __future__ import annotations
 
@@ -113,6 +113,7 @@ class SessionManager:
         store: Store,
         *,
         connection_timeout_seconds: float = 30,
+        max_concurrent_calls: int = 20,
         voice_factory: VoiceFactory = default_voice_factory,
         phone_factory: PhoneFactory = default_phone_factory,
         incoming_factory: IncomingFactory = default_incoming_factory,
@@ -120,8 +121,9 @@ class SessionManager:
         ice_servers: list[RTCIceServer] | None = None,
     ) -> None:
         self.store = store
-        self._active: ActiveCall | None = None
+        self._calls: dict[str, ActiveCall] = {}
         self._lock = asyncio.Lock()
+        self._max_concurrent_calls = max(1, max_concurrent_calls)
         self._voice_factory = voice_factory
         self._phone_factory = phone_factory
         self._incoming_factory = incoming_factory
@@ -131,10 +133,20 @@ class SessionManager:
         )
         self._connection_timeout = connection_timeout_seconds
 
+    @property
+    def _active(self) -> ActiveCall | None:
+        return next(reversed(self._calls.values()), None)
+
+    def _phone_active_for(self, provider: str) -> ActiveCall | None:
+        for active in reversed(self._calls.values()):
+            if active.record.channel == "telephone" and active.record.provider == provider:
+                return active
+        return None
+
     async def start(self, *, account: str = "") -> dict[str, Any]:
         async with self._lock:
-            if self._active is not None:
-                raise HTTPException(409, "已有一通对话进行中，请先挂断")
+            if len(self._calls) >= self._max_concurrent_calls:
+                raise HTTPException(409, "当前并发通话数已达上限，请稍后再试")
             settings = await self.store.get_settings()
             missing = settings.missing_call_fields()
             if missing:
@@ -147,7 +159,7 @@ class SessionManager:
             )
             active = ActiveCall(record, settings.model_copy(deep=True), self._handler_factory())
             await self.store.save_call(record)
-            self._active = active
+            self._calls[record.id] = active
             active.watchdog = asyncio.create_task(self._watch_connection(active))
             return {
                 "call": record.model_dump(mode="json"),
@@ -169,12 +181,14 @@ class SessionManager:
     async def start_phone(
         self, provider: TelephonyProviderName, number: str, *, account: str = ""
     ) -> dict[str, Any]:
-        """与浏览器共用槽位，构造配置快照后才调度显式的外呼任务。"""
+        """按电话线路独立占槽，支持与浏览器多路语音通话并发。"""
         from llmautotel.telephony.factory import missing_phone_fields
 
         async with self._lock:
-            if self._active is not None:
-                raise HTTPException(409, "已有一通对话进行中，请先挂断")
+            if self._phone_active_for(provider) is not None:
+                raise HTTPException(409, "当前电话线路已有通话进行中，请先挂断")
+            if len(self._calls) >= self._max_concurrent_calls:
+                raise HTTPException(409, "当前并发通话数已达上限，请稍后再试")
             settings = await self.store.get_settings()
             if not getattr(settings.telephony, provider).enabled:
                 raise HTTPException(422, "所选电话 provider 未启用")
@@ -203,7 +217,7 @@ class SessionManager:
             )
             active = ActiveCall(record, settings.model_copy(deep=True))
             await self.store.save_call(record)
-            self._active = active
+            self._calls[record.id] = active
             active.task = asyncio.create_task(self._run_voice(active))
             return {"call": record.model_dump(mode="json")}
 
@@ -213,7 +227,7 @@ class SessionManager:
         *,
         listener_settings: AppSettings | None = None,
     ) -> CallRecord:
-        """远端重试幂等；与网页、外呼竞争同一槽位后才开始接听。"""
+        """远端重试幂等；按电话线路独立占槽，可与浏览器通话并发。"""
         from llmautotel.telephony.factory import missing_phone_fields
 
         async with self._lock:
@@ -234,8 +248,10 @@ class SessionManager:
                 ):
                     raise HTTPException(409, "来电会话标识不匹配")
                 return existing
-            if self._active is not None:
-                raise HTTPException(409, "已有一通对话进行中，请先挂断")
+            if self._phone_active_for(incoming.provider) is not None:
+                raise HTTPException(409, "当前电话线路已有通话进行中，请先挂断")
+            if len(self._calls) >= self._max_concurrent_calls:
+                raise HTTPException(409, "当前并发通话数已达上限，请稍后再试")
             missing = missing_phone_fields(settings, incoming.provider, direction="inbound")
             if missing:
                 raise HTTPException(422, "请先配置：" + "、".join(missing))
@@ -254,41 +270,49 @@ class SessionManager:
             )
             active = ActiveCall(record, settings.model_copy(deep=True), incoming=incoming)
             await self.store.save_call(record)
-            self._active = active
+            self._calls[record.id] = active
             active.task = asyncio.create_task(self._run_voice(active))
             return record.model_copy(deep=True)
 
     async def phone_runtime(self, provider: str, *, allow_closing: bool = False) -> VoiceRuntime:
-        """只暴露当前电话运行时；其网关自行认证并核对本通标识。"""
+        """暴露对应线路当前电话运行时；其网关自行认证并核对本通标识。"""
         async with self._lock:
-            active = self._active
-            if (
-                active is None
-                or (active.closing and not allow_closing)
-                or active.record.provider != provider
-            ):
+            active = self._phone_active_for(provider)
+            if active is None or (active.closing and not allow_closing):
                 raise HTTPException(409, "此通电话已结束或已失效")
             if active.voice is None:
                 raise HTTPException(503, "电话服务正在启动，请重试")
             return active.voice
 
+    async def active_records(self) -> list[CallRecord]:
+        async with self._lock:
+            return [active.record.model_copy(deep=True) for active in self._calls.values()]
+
     async def active_record(self) -> CallRecord | None:
         async with self._lock:
-            return self._active.record.model_copy(deep=True) if self._active else None
+            for active in reversed(self._calls.values()):
+                if active.record.channel == "telephone":
+                    return active.record.model_copy(deep=True)
+            latest = self._active
+            return latest.record.model_copy(deep=True) if latest else None
 
     async def _watch_connection(self, active: ActiveCall) -> None:
         await asyncio.sleep(self._connection_timeout)
         async with self._lock:
-            expired = self._active is active and active.record.status == "connecting"
+            expired = (
+                self._calls.get(active.record.id) is active
+                and active.record.status == "connecting"
+            )
             if expired:
                 active.error = "连接超时，请重新开始"
         if expired:
             await self.end(active.record.id, "connection_timeout")
 
     def _require_active(self, call_id: str) -> ActiveCall:
-        if self._active is None or self._active.record.id != call_id or self._active.closing:
+        active = self._calls.get(call_id)
+        if active is None or active.closing:
             raise HTTPException(409, "此通对话已结束或已失效，请重新开始")
-        return self._active
+        return active
 
     async def offer(self, call_id: str, payload: dict[str, Any]) -> dict[str, str]:
         from pipecat.transports.smallwebrtc.request_handler import SmallWebRTCRequest
@@ -307,7 +331,7 @@ class SessionManager:
 
         async def connected(connection: SmallWebRTCConnection) -> None:
             async with self._lock:
-                if self._active is not active or active.closing:
+                if self._calls.get(active.record.id) is not active or active.closing:
                     await connection.disconnect()
                     return
                 active.connection = connection
@@ -318,7 +342,7 @@ class SessionManager:
                 SmallWebRTCRequest.from_dict(payload), connected
             )
             async with self._lock:
-                valid = self._active is active and not active.closing
+                valid = self._calls.get(active.record.id) is active and not active.closing
             if not valid:
                 await active.handler.close()
                 raise HTTPException(409, "对话已结束")
@@ -367,7 +391,7 @@ class SessionManager:
 
         async def on_state(state: str) -> None:
             async with self._lock:
-                if self._active is not active:
+                if self._calls.get(active.record.id) is not active:
                     return
                 if not active.closing or state in {"ending", "ended"}:
                     active.record.state = state
@@ -386,7 +410,7 @@ class SessionManager:
             role: Literal["user", "assistant"], text: str, interrupted: bool, timestamp: str
         ) -> None:
             async with self._lock:
-                if self._active is not active:
+                if self._calls.get(active.record.id) is not active:
                     return
                 active.record.transcript.append(
                     TranscriptEntry(
@@ -400,14 +424,14 @@ class SessionManager:
 
         async def on_latency(entry: TurnLatency) -> None:
             async with self._lock:
-                if self._active is not active:
+                if self._calls.get(active.record.id) is not active:
                     return
                 active.record.latencies.append(entry)
                 await self.store.save_call(active.record)
 
         async def on_usage(delta: TokenUsage) -> None:
             async with self._lock:
-                if self._active is not active:
+                if self._calls.get(active.record.id) is not active:
                     return
                 active.record.usage = active.record.usage.add(delta)
                 await self.store.save_call(active.record)
@@ -415,7 +439,7 @@ class SessionManager:
         reason = "disconnected"
         try:
             async with self._lock:
-                if self._active is not active or active.closing:
+                if self._calls.get(active.record.id) is not active or active.closing:
                     return
             callbacks = VoiceCallbacks(on_state, on_message, on_error, on_latency, on_usage)
             if active.incoming is not None:
@@ -456,7 +480,7 @@ class SessionManager:
 
     async def _finish(self, active: ActiveCall, reason: str) -> None:
         async with self._lock:
-            if self._active is not active:
+            if self._calls.get(active.record.id) is not active:
                 return
             active.closing = True
         try:
@@ -466,7 +490,7 @@ class SessionManager:
             active.error = active.error or "连接清理失败，请确认远端状态"
         finally:
             async with self._lock:
-                if self._active is not active:
+                if self._calls.get(active.record.id) is not active:
                     return
                 active.record.ended_at = now()
                 active.record.status = "failed" if active.error else "ended"
@@ -485,7 +509,7 @@ class SessionManager:
                         )
                     except Exception:
                         pass
-                self._active = None
+                self._calls.pop(active.record.id, None)
                 if active.watchdog and active.watchdog is not asyncio.current_task():
                     active.watchdog.cancel()
 
@@ -515,8 +539,8 @@ class SessionManager:
 
     async def end(self, call_id: str, reason: str = "user_hangup") -> CallRecord:
         async with self._lock:
-            active = self._active
-            if active is None or active.record.id != call_id:
+            active = self._calls.get(call_id)
+            if active is None:
                 existing = await self.store.get_call(call_id)
                 if existing is None:
                     raise HTTPException(404, "通话记录不存在")
@@ -568,7 +592,7 @@ class SessionManager:
 
     async def delete(self, call_id: str) -> None:
         async with self._lock:
-            if self._active and self._active.record.id == call_id:
+            if call_id in self._calls:
                 raise HTTPException(409, "请先结束通话再删除记录")
             if not await self.store.delete_call(call_id):
                 raise HTTPException(404, "通话记录不存在")
@@ -586,9 +610,12 @@ class SessionManager:
             return True
 
     async def close(self) -> None:
-        record = await self.active_record()
-        if record:
-            await self.end(record.id, "server_shutdown")
+        records = await self.active_records()
+        if records:
+            await asyncio.gather(
+                *(self.end(record.id, "server_shutdown") for record in records),
+                return_exceptions=True,
+            )
 
 
 def _profile_call_status(record: CallRecord) -> str:

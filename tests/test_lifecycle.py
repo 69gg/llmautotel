@@ -171,6 +171,7 @@ async def test_slot_is_reserved_until_final_commit_and_late_callbacks_are_ignore
 ) -> None:
     factory = VoiceFactory()
     manager, store, handlers = await manager_with_fixture(tmp_path, factory)
+    manager._max_concurrent_calls = 1
     call_id = await connect(manager)
     voice = await wait_instance(factory)
     ending = asyncio.create_task(manager.end(call_id))
@@ -179,6 +180,9 @@ async def test_slot_is_reserved_until_final_commit_and_late_callbacks_are_ignore
         with pytest.raises(HTTPException) as busy:
             await manager.start()
         assert busy.value.status_code == 409
+        with pytest.raises(HTTPException) as deleting:
+            await manager.delete(call_id)
+        assert deleting.value.status_code == 409
         assert await manager.active_record() is not None
         voice.finish_allowed.set()
         ended = await asyncio.wait_for(ending, timeout=3)

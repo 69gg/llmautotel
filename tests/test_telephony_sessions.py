@@ -91,20 +91,27 @@ async def test_disabled_and_incomplete_providers_never_construct_runtime(tmp_pat
     assert await store.list_calls() == []
 
 
-async def test_browser_and_phone_starts_compete_for_same_slot(tmp_path: Path) -> None:
+async def test_browser_and_phone_starts_run_concurrently_while_same_provider_serializes(
+    tmp_path: Path,
+) -> None:
     store = Store(tmp_path)
     await store.save_settings(phone_settings())
     manager = SessionManager(store, phone_factory=lambda p, n, c, s, cb: FakePhone(s, cb))
     results = await asyncio.gather(
         manager.start(),
         manager.start_phone("asterisk", "13800000000"),
+        manager.start_phone("asterisk", "13800000001"),
         return_exceptions=True,
     )
-    assert sum(isinstance(result, dict) for result in results) == 1
-    assert (
-        sum(isinstance(result, HTTPException) and result.status_code == 409 for result in results)
-        == 1
-    )
+    started = [result for result in results if isinstance(result, dict)]
+    rejected = [
+        result
+        for result in results
+        if isinstance(result, HTTPException) and result.status_code == 409
+    ]
+    assert len(started) == 2
+    assert {item["call"]["channel"] for item in started} == {"browser", "telephone"}
+    assert len(rejected) == 1
     await manager.close()
     assert await manager.active_record() is None
 
