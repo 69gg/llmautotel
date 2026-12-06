@@ -147,3 +147,20 @@ def test_prompt_forbids_fabrication_and_repeat_questions() -> None:
     assert "重复询问已确认信息" in prompt
     assert "未回答的问题不算满足" in prompt
     assert "拒绝加微信不影响已有评级" in prompt
+
+
+def test_prompt_includes_colloquial_particles_and_surname_addressing() -> None:
+    settings = settings_with_knowledge()
+    for prompt in (
+        sales_system_prompt(settings),
+        consultation_system_prompt(settings),
+    ):
+        assert "口语化与语气词" in prompt
+        assert "询问姓氏与自然称呼" in prompt
+        assert "您贵姓" in prompt
+        assert "自然用这个称呼" in prompt
+
+    settings.sales.instructions = "## 自定义 SOP\n问一下您有购车计划吗先生/女士？"
+    sop_prompt = sales_system_prompt(settings)
+    assert "询问姓氏与自然称呼" in sop_prompt
+    assert "把示例中的‘先生/女士’换为具体称呼" in sop_prompt
