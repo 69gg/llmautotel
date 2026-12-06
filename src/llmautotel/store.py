@@ -27,6 +27,18 @@ class Store:
                 CREATE TABLE IF NOT EXISTS calls (
                     id TEXT PRIMARY KEY, started_at TEXT NOT NULL, body TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS profiles (
+                    call_id TEXT PRIMARY KEY, body TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS contacts (
+                    number TEXT PRIMARY KEY,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    last_status TEXT NOT NULL DEFAULT '',
+                    last_attempt_at TEXT NOT NULL DEFAULT '',
+                    do_not_call INTEGER NOT NULL DEFAULT 0,
+                    do_not_call_reason TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL DEFAULT ''
+                );
             """)
 
     def _connect(self) -> sqlite3.Connection:
@@ -63,6 +75,10 @@ class Store:
             settings.telephony = current.telephony.model_copy(deep=True)
         else:
             settings.telephony.preserve_secrets(current.telephony)
+        if "knowledge" not in settings.model_fields_set:
+            settings.knowledge = current.knowledge.model_copy(deep=True)
+        if "outbound" not in settings.model_fields_set:
+            settings.outbound = current.outbound.model_copy(deep=True)
         for stage in ("asr", "llm", "tts"):
             incoming = getattr(settings, stage)
             if "api_key" not in incoming.model_fields_set:
@@ -87,6 +103,113 @@ class Store:
                 )
 
         await asyncio.to_thread(write)
+
+    async def save_profile(self, call_id: str, profile: dict[str, Any]) -> None:
+        def write() -> None:
+            with self._connect() as connection:
+                connection.execute(
+                    "INSERT OR REPLACE INTO profiles (call_id, body) VALUES (?, ?)",
+                    (call_id, json.dumps(profile, ensure_ascii=False)),
+                )
+
+        await asyncio.to_thread(write)
+
+    async def get_profile(self, call_id: str) -> dict[str, Any] | None:
+        def read() -> dict[str, Any] | None:
+            with self._connect() as connection:
+                row = connection.execute(
+                    "SELECT body FROM profiles WHERE call_id = ?", (call_id,)
+                ).fetchone()
+            return json.loads(row[0]) if row else None
+
+        return await asyncio.to_thread(read)
+
+    async def contact_state(self, number: str) -> dict[str, Any]:
+        def read() -> dict[str, Any]:
+            with self._connect() as connection:
+                row = connection.execute(
+                    "SELECT attempts, last_status, last_attempt_at, do_not_call, do_not_call_reason"
+                    " FROM contacts WHERE number = ?",
+                    (number,),
+                ).fetchone()
+            if row is None:
+                return {"attempts": 0, "last_status": "", "last_attempt_at": "", "do_not_call": False}
+            return {
+                "attempts": row[0],
+                "last_status": row[1],
+                "last_attempt_at": row[2],
+                "do_not_call": bool(row[3]),
+                "do_not_call_reason": row[4],
+            }
+
+        return await asyncio.to_thread(read)
+
+    async def begin_attempt(self, number: str) -> None:
+        stamp = datetime.now(UTC).isoformat()
+
+        def write() -> None:
+            with self._connect() as connection:
+                connection.execute(
+                    "INSERT INTO contacts (number, attempts, last_status, last_attempt_at, updated_at)"
+                    " VALUES (?, 1, 'dialing', ?, ?)"
+                    " ON CONFLICT(number) DO UPDATE SET attempts = attempts + 1,"
+                    " last_status = 'dialing', last_attempt_at = excluded.last_attempt_at,"
+                    " updated_at = excluded.updated_at",
+                    (number, stamp, stamp),
+                )
+
+        await asyncio.to_thread(write)
+
+    async def finish_attempt(self, number: str, status: str) -> None:
+        stamp = datetime.now(UTC).isoformat()
+
+        def write() -> None:
+            with self._connect() as connection:
+                connection.execute(
+                    "UPDATE contacts SET last_status = ?, updated_at = ? WHERE number = ?",
+                    (status, stamp, number),
+                )
+
+        await asyncio.to_thread(write)
+
+    async def set_do_not_call(self, number: str, enabled: bool, reason: str = "") -> None:
+        stamp = datetime.now(UTC).isoformat()
+        flag = 1 if enabled else 0
+
+        def write() -> None:
+            with self._connect() as connection:
+                connection.execute(
+                    "INSERT INTO contacts (number, do_not_call, do_not_call_reason, updated_at)"
+                    " VALUES (?, ?, ?, ?)"
+                    " ON CONFLICT(number) DO UPDATE SET do_not_call = excluded.do_not_call,"
+                    " do_not_call_reason = excluded.do_not_call_reason,"
+                    " updated_at = excluded.updated_at",
+                    (number, flag, reason if enabled else "", stamp),
+                )
+
+        await asyncio.to_thread(write)
+
+    async def list_contacts(self) -> list[dict[str, Any]]:
+        def read() -> list[dict[str, Any]]:
+            with self._connect() as connection:
+                rows = connection.execute(
+                    "SELECT number, attempts, last_status, last_attempt_at, do_not_call,"
+                    " do_not_call_reason, updated_at FROM contacts ORDER BY updated_at DESC"
+                ).fetchall()
+            return [
+                {
+                    "number": row[0],
+                    "attempts": row[1],
+                    "last_status": row[2],
+                    "last_attempt_at": row[3],
+                    "do_not_call": bool(row[4]),
+                    "do_not_call_reason": row[5],
+                    "updated_at": row[6],
+                }
+                for row in rows
+            ]
+
+        return await asyncio.to_thread(read)
 
     async def get_call(self, call_id: str) -> CallRecord | None:
         def read() -> CallRecord | None:
@@ -157,10 +280,50 @@ class Store:
     async def delete_call(self, call_id: str) -> bool:
         def delete() -> bool:
             with self._connect() as connection:
+                connection.execute("DELETE FROM profiles WHERE call_id = ?", (call_id,))
                 cursor = connection.execute("DELETE FROM calls WHERE id = ?", (call_id,))
                 return cursor.rowcount > 0
 
         return await asyncio.to_thread(delete)
+
+    async def list_profiles(self) -> list[dict[str, Any]]:
+        """档案与对应通话元数据，供 CRM 导出。"""
+
+        def read() -> list[dict[str, Any]]:
+            with self._connect() as connection:
+                rows = connection.execute(
+                    "SELECT p.call_id, p.body, c.body FROM profiles p"
+                    " LEFT JOIN calls c ON c.id = p.call_id"
+                    " ORDER BY p.call_id"
+                ).fetchall()
+            result: list[dict[str, Any]] = []
+            for call_id, profile_body, call_body in rows:
+                entry: dict[str, Any] = {
+                    "call_id": call_id,
+                    "started_at": "",
+                    "channel": "",
+                    "direction": "",
+                    "provider": "",
+                    "caller": "",
+                    "destination": "",
+                    "end_reason": "",
+                    "profile": json.loads(profile_body),
+                }
+                if call_body:
+                    record = CallRecord.model_validate_json(call_body)
+                    entry.update(
+                        started_at=record.started_at,
+                        channel=record.channel,
+                        direction=record.direction or "",
+                        provider=record.provider or "",
+                        caller=record.caller or "",
+                        destination=record.destination or "",
+                        end_reason=record.end_reason or "",
+                    )
+                result.append(entry)
+            return result
+
+        return await asyncio.to_thread(read)
 
     async def finalize_unfinished_calls(self) -> None:
         """进程意外终止后，旧会话不能继续显示为通话中。"""

@@ -25,20 +25,12 @@ ENDPOINT = "wss://openspeech.bytedance.com/api/v3/realtime"
 MODEL = "1.3.0.0"
 ASR = "conversation.item.input_audio_transcription"
 
-_SPOKEN_PROSODY = (
-    "用平常打电话的说话声，语气亲切、放松，语速平稳。按意思轻停，"
-    "只在关键信息上稍加重音，陈述句自然落下，问句随需要确认的重点自然起伏。"
-    "保持发音清楚，字与字自然连起来。避免播音腔、逐字用力、拖长尾音和反复上扬。"
-    "型号、金额和单位按常见口语读法读准，拿不准的名称先确认。"
-)
-
 
 def session_config(settings: AppSettings, input_rate: int, output_rate: int) -> dict[str, Any]:
     return {
         "model": MODEL,
         "instructions": (
             conversation_prompt(settings, auto_hangup=False)
-            + f"\n\n{_SPOKEN_PROSODY}"
             + "\n仅在资料中有明确价格依据时，才可以确认车型符合客户预算。"
         ),
         "audio": {

@@ -14,7 +14,10 @@ from uuid import uuid4
 from aiortc import RTCIceServer
 from fastapi import HTTPException
 
+from llmautotel.knowledge import knowledge_models
 from llmautotel.models import AppSettings, CallRecord, TranscriptEntry, TurnLatency
+from llmautotel.outbound import check_dial_allowed, now_local, outcome_from_record
+from llmautotel.profile import extract_profile
 from llmautotel.store import Store
 from llmautotel.telephony.incoming import IncomingCall
 from llmautotel.telephony.settings import TelephonyProviderName
@@ -171,6 +174,15 @@ class SessionManager:
             missing = missing_phone_fields(settings, provider)
             if missing:
                 raise HTTPException(422, "请先配置：" + "、".join(missing))
+            if settings.outbound.enabled:
+                allowed, reason = check_dial_allowed(
+                    settings.outbound,
+                    await self.store.contact_state(number),
+                    now_local(settings.outbound),
+                )
+                if not allowed:
+                    raise HTTPException(422, reason)
+                await self.store.begin_attempt(number)
             record = CallRecord(
                 id=str(uuid4()),
                 started_at=now(),
@@ -445,9 +457,45 @@ class SessionManager:
                 active.record.state = active.record.status
                 active.record.end_reason = active.error or active.requested_reason or reason
                 await self.store.save_call(active.record)
+                await self._persist_profile(active)
+                if (
+                    active.record.channel == "telephone"
+                    and active.record.direction == "outbound"
+                    and active.record.destination
+                ):
+                    try:
+                        await self.store.finish_attempt(
+                            active.record.destination, outcome_from_record(active.record)
+                        )
+                    except Exception:
+                        pass
                 self._active = None
                 if active.watchdog and active.watchdog is not asyncio.current_task():
                     active.watchdog.cancel()
+
+    async def _persist_profile(self, active: ActiveCall) -> None:
+        """通话结束后生成结构化客户档案；派生数据失败不影响收尾。"""
+        try:
+            profile = extract_profile(
+                active.record.transcript,
+                models=knowledge_models(active.settings.knowledge),
+                call_status=_profile_call_status(active.record),
+            )
+            output = profile.to_output()
+            await self.store.save_profile(active.record.id, output)
+            # 客户明确要求停止联系时自动进入禁止营销名单。
+            if (
+                output.get("do_not_call")
+                and active.record.channel == "telephone"
+                and active.record.direction == "outbound"
+                and active.record.destination
+            ):
+                await self.store.set_do_not_call(
+                    active.record.destination, True, "通话中客户要求停止联系"
+                )
+        except Exception:
+            # 档案生成不能覆盖已确认的通话结束状态。
+            return
 
     async def end(self, call_id: str, reason: str = "user_hangup") -> CallRecord:
         async with self._lock:
@@ -525,3 +573,19 @@ class SessionManager:
         record = await self.active_record()
         if record:
             await self.end(record.id, "server_shutdown")
+
+
+def _profile_call_status(record: CallRecord) -> str:
+    """按是否有用户发言与外呼结果推断接通状态。"""
+    if any(entry.role == "user" for entry in record.transcript):
+        return "connected"
+    if record.channel == "browser":
+        return "connected"
+    reason = (record.end_reason or "").lower()
+    if reason in {"no_answer", "unanswered", "busy", "ring_timeout", "not_connected"}:
+        return "not_connected"
+    if reason in {"rejected", "declined"}:
+        return "rejected"
+    if reason in {"invalid_number", "number_error", "invalid"}:
+        return "invalid"
+    return "unknown"

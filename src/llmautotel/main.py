@@ -274,6 +274,53 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
             raise HTTPException(404, "通话记录不存在")
         return record
 
+    @app.get("/api/calls/{call_id}/profile")
+    async def call_profile(call_id: str, request: Request) -> dict[str, Any]:
+        profile = await request.app.state.store.get_profile(call_id)
+        if profile is None:
+            if await request.app.state.store.get_call(call_id) is None:
+                raise HTTPException(404, "通话记录不存在")
+            raise HTTPException(404, "该通话没有客户档案")
+        return profile
+
+    @app.get("/api/crm/exports")
+    async def crm_export(
+        request: Request, format: Literal["csv", "jsonl"] = "jsonl"
+    ) -> Response:
+        from llmautotel.crm import format_csv, format_jsonl
+
+        rows = await request.app.state.store.list_profiles()
+        if format == "csv":
+            content = format_csv(rows)
+            media_type = "text/csv; charset=utf-8"
+            filename = "llmautotel-profiles.csv"
+        else:
+            content = format_jsonl(rows)
+            media_type = "application/x-ndjson; charset=utf-8"
+            filename = "llmautotel-profiles.jsonl"
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    class DoNotCallRequest(BaseModel):
+        enabled: bool = True
+        reason: str = Field(default="", max_length=200)
+
+    @app.get("/api/outbound/contacts")
+    async def outbound_contacts(request: Request) -> list[dict[str, Any]]:
+        return await request.app.state.store.list_contacts()
+
+    @app.post("/api/outbound/contacts/{number}/do-not-call")
+    async def outbound_do_not_call(
+        number: str, body: DoNotCallRequest, request: Request
+    ) -> dict[str, Any]:
+        if not number.isdigit() or not (3 <= len(number) <= 20):
+            raise HTTPException(422, "号码须为 3 至 20 位数字")
+        await request.app.state.store.set_do_not_call(number, body.enabled, body.reason)
+        return {"number": number, "do_not_call": body.enabled}
+
     @app.post("/api/calls/{call_id}/end")
     async def end_call(
         call_id: str, request: Request, body: EndRequest | None = None

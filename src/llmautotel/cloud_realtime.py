@@ -14,7 +14,10 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from pipecat.audio.utils import create_stream_resampler
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams, VADState
 from pipecat.frames.frames import InterruptionFrame, TTSAudioRawFrame, TTSStartedFrame
+from loguru import logger
 from websockets.asyncio.client import ClientConnection, connect
 
 from llmautotel.models import AppSettings, CloudRealtimeProvider, LatencyPart, TurnLatency
@@ -40,6 +43,8 @@ BAIDU_MODELS = {"audio-realtime-near", "audio-realtime-far"}
 BAIDU_INSTRUCTIONS_LIMIT = 2500
 OUTPUT_RATE = 24000
 STEP_INPUT_RATE = 24000
+# 不影响通话的可恢复错误：取消竞态（没有进行中的回复时 response.cancel 的回报）。
+GLM_BENIGN_ERRORS = {"stop_task_error"}
 
 
 def event_payload(provider: CloudRealtimeProvider, kind: str, **fields: Any) -> dict[str, Any]:
@@ -105,6 +110,10 @@ def session_options(
     if provider == "glm_realtime":
         if len(opening) > 1024:
             raise RealtimeConfigurationError("智谱 GLM 固定开场白最多支持 1024 个字符。")
+        # GLM 服务端 VAD 不会输出停口事件（语音开始后永不结束），端点检测必须由
+        # 本地 Silero VAD 完成：不传 turn_detection 即为官方默认的 client_vad 模式，
+        # 停口时由业务端发送 commit 与 response.create。
+        session.pop("turn_detection")
         session.update(
             model=model,
             output_audio_format="pcm",
@@ -118,11 +127,6 @@ def session_options(
                 },
             },
         )
-        session["turn_detection"] = {
-            "type": "server_vad",
-            "create_response": True,
-            "interrupt_response": True,
-        }
     elif provider == "baidu_realtime":
         if model not in BAIDU_MODELS:
             raise RealtimeConfigurationError("百度请选择支持业务提示词的端到端语音 Pro 型号。")
@@ -176,6 +180,21 @@ class CloudRealtimeSession(RemoteVoiceSession):
         self.is_opening = False
         self.cancel_event_id: str | None = None
         self.ready = asyncio.Event()
+        # GLM 使用本地 Silero VAD 做端点检测；其余 provider 依赖服务端 VAD 事件。
+        # SileroVADAnalyzer 构造不会初始化采样率，必须显式调用 set_sample_rate。
+        self.vad = (
+            SileroVADAnalyzer(
+                params=VADParams(
+                    confidence=settings.voice.vad_confidence,
+                    start_secs=settings.voice.vad_start_seconds,
+                    stop_secs=settings.voice.vad_stop_seconds,
+                ),
+            )
+            if provider == "glm_realtime"
+            else None
+        )
+        if self.vad is not None:
+            self.vad.set_sample_rate(RemoteVoiceSession.input_rate)
 
     async def connect_provider(self) -> ClientConnection:
         provider = self.provider
@@ -205,10 +224,12 @@ class CloudRealtimeSession(RemoteVoiceSession):
                 proxy=None,
             )
             try:
-                if json.loads(await socket.recv())["type"] != "session.created":
-                    raise ValueError("session_not_created")
                 if provider == "glm_realtime":
+                    # GLM 连接后立即发送 heartbeat，协议中没有 session.created：直接发送会话配置。
                     self.opening_at = perf_counter()
+                else:
+                    if json.loads(await socket.recv())["type"] != "session.created":
+                        raise ValueError("session_not_created")
                 await socket.send(
                     json.dumps(event_payload(provider, "session.update", session=options))
                 )
@@ -218,6 +239,7 @@ class CloudRealtimeSession(RemoteVoiceSession):
                         break
                     if event["type"] in {"error", "session.closed"}:
                         raise ValueError("session_rejected")
+                    # heartbeat 等保活事件忽略，继续等待会话确认。
             except BaseException:
                 await socket.close()
                 raise
@@ -252,6 +274,9 @@ class CloudRealtimeSession(RemoteVoiceSession):
 
     async def send_audio(self, audio: bytes) -> None:
         try:
+            if self.vad is not None:
+                await self._send_local_vad_audio(audio)
+                return
             if self.input_resampler is not None:
                 audio = await self.input_resampler.resample(audio, self.input_rate, STEP_INPUT_RATE)
             if not audio:
@@ -265,6 +290,33 @@ class CloudRealtimeSession(RemoteVoiceSession):
             )
         except Exception:
             await self.fail("实时语音上行连接已断开。")
+
+    async def _send_local_vad_audio(self, audio: bytes) -> None:
+        """GLM client_vad：持续推流，本地 VAD 判定停口后提交并请求回答。"""
+        assert self.vad is not None
+        if not audio:
+            return
+        await self.send(
+            event_payload(
+                self.provider,
+                "input_audio_buffer.append",
+                audio=base64.b64encode(audio).decode("ascii"),
+            )
+        )
+        state = await self.vad.analyze_audio(audio)
+        if state == VADState.SPEAKING and not self.user_speaking:
+            self.user_speaking = True
+            cancel_response = self.response_id is not None
+            await self.interrupt()
+            if cancel_response:
+                cancel = event_payload(self.provider, "response.cancel")
+                self.cancel_event_id = cancel["event_id"]
+                await self.send(cancel)
+        elif state == VADState.QUIET and self.user_speaking:
+            self.user_speaking = False
+            self.speech_stopped_at = perf_counter()
+            await self.send(event_payload(self.provider, "input_audio_buffer.commit"))
+            await self.send(event_payload(self.provider, "response.create"))
 
     async def message(self, role: str, text: str, *, interrupted: bool = False) -> None:
         if text.strip() or interrupted:
@@ -409,6 +461,12 @@ class CloudRealtimeSession(RemoteVoiceSession):
                     )
                     await self.drain(marker)
 
+    async def stop(self, reason: str = "user_hangup") -> None:
+        if self.vad is not None:
+            await self.vad.cleanup()
+            self.vad = None
+        await super().stop(reason)
+
     async def receive(self) -> None:
         assert self.socket is not None
         await self.ready.wait()
@@ -417,9 +475,21 @@ class CloudRealtimeSession(RemoteVoiceSession):
                 event = json.loads(packet)
                 if event["type"] == "error":
                     error = event.get("error") or {}
-                    if self.cancel_event_id and error.get("event_id") == self.cancel_event_id:
+                    event_id = error.get("event_id") or event.get("event_id")
+                    if self.cancel_event_id and event_id == self.cancel_event_id:
                         self.cancel_event_id = None
                         continue
+                    code = str(error.get("code") or "")
+                    if self.provider == "glm_realtime" and code in GLM_BENIGN_ERRORS:
+                        self.cancel_event_id = None
+                        logger.warning(
+                            "智谱 GLM 可恢复错误，通话继续：%s",
+                            json.dumps(event, ensure_ascii=False),
+                        )
+                        continue
+                    logger.warning(
+                        "实时语音服务返回错误：%s", json.dumps(event, ensure_ascii=False)
+                    )
                     raise ValueError("provider_error")
                 if event["type"] == "session.closed":
                     break
@@ -429,6 +499,7 @@ class CloudRealtimeSession(RemoteVoiceSession):
         except asyncio.CancelledError:
             raise
         except Exception:
+            logger.exception("实时语音接收循环异常")
             await self.fail("实时语音连接或响应协议异常。")
             return
         if self.reason is None:

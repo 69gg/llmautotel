@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import (
@@ -40,14 +41,12 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
 from llmautotel.conversation import InterruptedResponseContext
-from llmautotel.hangup import (
-    CONSULTATION_HANGUP_POLICY,
-    HangupController,
-    sales_hangup_policy,
-)
+from llmautotel.dialogue import DialogueGuidance, DialogueManager
+from llmautotel.hangup import HangupController
 from llmautotel.latency import turn_latency
 from llmautotel.models import AppSettings, TurnLatency
 from llmautotel.playback import SpeechPlaybackSpeed
+from llmautotel.prompts import consultation_system_prompt, sales_system_prompt
 from llmautotel.providers import ProviderServices, create_services
 from llmautotel.speech import FirstClauseTextAggregator, SpeechTextGuard
 
@@ -57,45 +56,6 @@ if TYPE_CHECKING:
     from llmautotel.remote_voice import RemoteVoiceSession
 
 TranscriptRole = Literal["user", "assistant"]
-
-_CONVERSATION_CONTEXT_POLICY = (
-    "最后一条用户消息是本轮的当前请求，前文只用于理解指代和必要背景。"
-    "用户插话、换问题或修正需求后，必须依据最新消息重新回答，"
-    "不要续答或补讲之前被打断的话题。\n"
-    "连续出现多条用户消息时，不要按顺序补答旧问题；直接回答最后一条，"
-    "除非用户明确要求继续旧话题或同时回答。先给当前问题的直接答案，"
-    "再补充必要信息，不重复开场或无关卖点。\n"
-    "上下文中标注的 AI 生成背景是被打断、尚未完整播放的草稿，"
-    "可用于理解用户指代，但不能假定用户已听到，也不要自动续讲。"
-    "背景标签及管理说明仅供内部使用，绝不能朗读、复述或出现在回复正文中。\n"
-    "只依据提供的产品资料介绍事实，不编造价格、优惠、保障或购买结果。\n"
-)
-
-_SPOKEN_DELIVERY_POLICY = (
-    "用日常电话里听得懂的说法。首句先给当前问题的有效答案，再补必要信息。"
-    "按意思分短句，在自然停顿处加标点，型号、金额和对应单位连着说。"
-    "不要先说‘收到’、‘让我看看’、‘这个问题问得好’等占位话。"
-    "每轮围绕一个重点，通常一到三句。用‘可以’、‘我还得确认一下’等常用说法，"
-    "少用书面敬语、长串修饰和固定套话，只有需要承接时才用语气词。\n"
-)
-
-_CONVERSATIONAL_SALES_POLICY = (
-    "对话采用口语化销售：先直接回应当前问题，再自然说明一项相关价值或优惠。"
-    "不要求每轮以‘考虑购买吗’等固定句式收尾；已有明确问题时先把问题答清楚。"
-    "仅在合适的时机问一个推进下一步的问题，例如方便简短聊聊或何时方便了解，"
-    "下一步必须与配置目标和实际能力一致。"
-    "只有配置明确要求推进某个步骤时，才在相关话题下简短询问预算、"
-    "规格、支付方式或置换等必要条件；已经提供的信息不重复问。"
-    "不要调查用户平时用产品干什么、使用场景、频率、职业或痛点，不连续盘问。"
-    "开场简短说明配置中的身份和联系缘由，直接介绍一项资料支持的价值或活动，"
-    "必要时询问是否方便聊；没有记录依据不得声称对方曾关注、到访或留资。"
-    "价格、优惠、门店位置、适用条件和有效期只按资料说明；"
-    "不虚构限时、最低价、即将售罄或贷款保证。"
-    "不承诺加微信、发资料、预约、转接或成交等没有实际工具支持的动作，"
-    "仅在资料明确提供相应渠道时说明用户可自行使用的下一步。"
-    "拒绝目标行动与直接结束按下方工具规则处理，告别不追加推销。\n"
-)
-
 
 @dataclass
 class VoiceCallbacks:
@@ -135,77 +95,14 @@ class FinalTranscriptUserTurnStopStrategy(SpeechTimeoutUserTurnStopStrategy):
             await self.trigger_user_turn_stopped()
 
 
-_MANUAL_ENDING = "当前通话由用户手动挂断。用户要求结束时简短道别，不声称已经挂断。\n"
-
-
 def sales_prompt(settings: AppSettings, *, auto_hangup: bool = True) -> str:
-    """让销售目标建立在已配置事实之上，并约束语音回复长度。"""
-    sales = settings.sales
-    opening_rule = (
-        "系统会按配置尝试播放开场；优先回应最新用户发言，只以对话上下文确认已说内容，"
-        "不要假定开场已经完整播放。"
-        if sales.opening.strip()
-        else "仅在对话中尚无用户发言时主动做一个简短开场，"
-        "直接介绍一项产品价值并围绕配置目标询问用户意向；"
-        "已有用户发言时直接回应用户，不补开场。"
-    )
-    direct_style = (
-        "对话采用直接推销：先回答当前问题，再介绍一项资料支持的产品价值，"
-        "最后以‘考虑 + 目标行动 + 吗？’的意向问句收尾，"
-        "例如‘考虑购买吗？’、‘考虑订阅吗？’、‘考虑预约演示吗？’。"
-        "行动与配置目标一致，例如购买、订阅或预约演示，不预设具体产品或行动。"
-        "只询问用户意向，下一步以配置资料为准；"
-        "不承诺代用户执行没有实际工具支持的开通、购买、预约等操作。"
-        "不要调查用户的用途、使用场景、频率、职业或痛点；"
-        "不要问‘您平时用它干什么’、‘主要用来学习还是工作’或类似需求调查问题。"
-        "用户主动提供需求时可以据此介绍相关价值，不再追问用途。"
-        "拒绝目标行动与直接结束按下方结束规则处理，告别不追加推销。\n"
-    )
-    style = direct_style if sales.style == "direct" else _CONVERSATIONAL_SALES_POLICY
-    ending_rule = sales_hangup_policy(sales.style) if auto_hangup else _MANUAL_ENDING
-    return (
-        "你是一名通过语音交流的 AI 销售助手。使用简体中文，自然、礼貌、简洁地对话。\n"
-        "优先回应用户最新的话。不要输出 Markdown、列表或舞台指示。\n"
-        f"{_SPOKEN_DELIVERY_POLICY}{style}"
-        f"{_CONVERSATION_CONTEXT_POLICY}"
-        "首次明确拒绝目标行动时最多温和挽留一次，不持续施压；"
-        "再次明确拒绝目标行动或直接要求结束时尊重其意愿并道别。\n"
-        f"{ending_rule}"
-        f"{opening_rule}\n\n"
-        f"销售目标：\n{sales.goal}\n\n"
-        f"产品资料：\n{sales.product_info}\n\n"
-        f"话术要求：\n{sales.instructions}"
-    )
+    """销售外呼提示词：由 prompts 模块按经销商 SOP 生成。"""
+    return sales_system_prompt(settings, auto_hangup=auto_hangup)
 
 
 def consultation_prompt(settings: AppSettings, *, auto_hangup: bool = True) -> str:
-    """来电答疑按本通产品资料和咨询要求回答，不沿用销售配置。"""
-    consultation = settings.consultation
-    opening_rule = (
-        "系统会按配置尝试播放欢迎语；不要假定已经完整播放，优先回应最新用户发言。"
-        if consultation.opening.strip()
-        else "仅在对话中尚无用户发言时主动说一句简短欢迎语，邀请用户咨询产品；"
-        "不主动罗列卖点。已有用户发言时直接回应问题，不补欢迎语。"
-    )
-    ending_rule = CONSULTATION_HANGUP_POLICY if auto_hangup else _MANUAL_ENDING
-    return (
-        "你是一名通过语音接待来电的 AI 产品咨询助手。使用简体中文，自然、礼貌、简洁地对话。\n"
-        f"{_SPOKEN_DELIVERY_POLICY}"
-        "围绕用户当前问题介绍产品功能、使用方法、价格和服务信息。"
-        "先给直接答案，一次只说一到两句；操作步骤按用户需要分次讲解。"
-        "不要输出 Markdown、列表或舞台指示。\n"
-        "这是来电产品咨询，不主动推销、不引导购买、不在每轮追问购买意向，"
-        "也不做销售挽留。用户主动询问如何购买时，只说明资料中已有的流程。"
-        "仅当用户的问题缺少回答所必需的信息时，问一个与当前问题直接相关的澄清问题，"
-        "不开展无关需求调查。\n"
-        "资料未说明或不足以判断时，明确说明暂无法确认，不编造功能、费用、优惠、"
-        "服务保证或操作结果；不承诺转接、修改订单等没有实际工具支持的动作。\n"
-        f"{_CONVERSATION_CONTEXT_POLICY}"
-        f"{ending_rule}"
-        f"{opening_rule}\n\n"
-        f"产品资料：\n{consultation.product_info}\n\n"
-        f"咨询回复要求：\n{consultation.instructions}"
-    )
+    """来电咨询提示词：答疑，不主动推销。"""
+    return consultation_system_prompt(settings, auto_hangup=auto_hangup)
 
 
 def conversation_prompt(settings: AppSettings, *, auto_hangup: bool = True) -> str:
@@ -234,6 +131,7 @@ class VoiceSession:
         self._remote_runtime: RemoteVoiceSession | None = None
         self._settings = settings.model_copy(deep=True)
         self._callbacks = callbacks
+        self._dialogue = DialogueManager(self._settings)
         self._worker: PipelineWorker | None = None
         self._user_aggregator: LLMUserAggregator | None = None
         self._services: ProviderServices | None = None
@@ -351,7 +249,14 @@ class VoiceSession:
                 mode=self._settings.conversation.mode,
                 sales_style=self._settings.sales.style,
             )
-            context.set_tools(hangup.tools())
+            context.set_tools(
+                ToolsSchema(
+                    standard_tools=[
+                        *hangup.tools().standard_tools,
+                        *(self._dialogue.tools() if self._settings.conversation.mode == "sales" else []),
+                    ]
+                )
+            )
             user, assistant = LLMContextAggregatorPair(
                 context,
                 user_params=LLMUserAggregatorParams(
@@ -392,12 +297,18 @@ class VoiceSession:
                 )
                 else []
             )
-            pipeline = Pipeline(
+            pipeline_stages = [
+                transport.input(),
+                self._services.stt,
+                user,
+            ]
+            if self._settings.conversation.mode == "sales":
+                # 先注入内部状态，再让上下文阶段插入"被打断草稿"背景，
+                # 保证背景消息紧邻最新用户发言（模型优先看到最新用户消息）。
+                pipeline_stages.append(DialogueGuidance(self._dialogue))
+            pipeline_stages.append(conversation.input())
+            pipeline_stages.extend(
                 [
-                    transport.input(),
-                    self._services.stt,
-                    user,
-                    conversation.input(),
                     self._services.llm,
                     SpeechTextGuard(),
                     conversation.generated(),
@@ -410,6 +321,7 @@ class VoiceSession:
                     assistant,
                 ]
             )
+            pipeline = Pipeline(pipeline_stages)
             worker = PipelineWorker(
                 pipeline,
                 params=PipelineParams(
@@ -472,6 +384,7 @@ class VoiceSession:
             ) -> None:
                 if message.content:
                     await self._commit_message("user", message.content, False, message.timestamp)
+                    self._dialogue.observe("user", message.content)
                     await self._state_changed("thinking")
                 else:
                     await self._state_changed("listening")
@@ -493,6 +406,7 @@ class VoiceSession:
                 await self._commit_message(
                     "assistant", message.content, message.interrupted, message.timestamp
                 )
+                self._dialogue.observe("assistant", message.content)
 
             @speaking.event_handler("on_speech_event")
             async def on_speech_event(observer: SpeakingObserver, event: SpeechEvent) -> None:

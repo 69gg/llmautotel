@@ -5,6 +5,8 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationInfo, field_validator
 
+from llmautotel.knowledge import KnowledgeSettings
+from llmautotel.outbound import OutboundSettings
 from llmautotel.telephony.settings import TelephonySettings
 
 
@@ -141,6 +143,8 @@ class AppSettings(StrictModel):
     tts: TTSSettings = Field(default_factory=TTSSettings)
     voice: VoiceSettings = Field(default_factory=VoiceSettings)
     telephony: TelephonySettings = Field(default_factory=TelephonySettings)
+    knowledge: KnowledgeSettings = Field(default_factory=KnowledgeSettings)
+    outbound: OutboundSettings = Field(default_factory=OutboundSettings)
 
     @property
     def active_conversation(self) -> SalesSettings | ConsultationSettings:
