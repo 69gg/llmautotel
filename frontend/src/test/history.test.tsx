@@ -21,7 +21,8 @@ afterEach(() => vi.restoreAllMocks());
 function mockRecords() {
   const calls = vi.spyOn(api, 'calls').mockResolvedValue([summary]);
   const detail = vi.spyOn(api, 'call').mockResolvedValue(record);
-  return { calls, detail };
+  const profile = vi.spyOn(api, 'profile').mockRejectedValue(new ApiError('无客户档案', 404));
+  return { calls, detail, profile };
 }
 
 async function ready() { await screen.findByText('价格是多少？'); }
@@ -176,4 +177,29 @@ it.each([[true, '双向流式'], [false, 'HTTP 分句']] as const)('DeepSeek 历
   expect(screen.queryByText('retained-old-tts')).not.toBeInTheDocument();
   expect(screen.getByText(/服务默认音色/)).toBeVisible();
   expect(screen.getByText(label)).toBeVisible();
+});
+
+
+it('展示客户档案、线索评级标签及 CRM 导出入口', async () => {
+  vi.spyOn(api, 'calls').mockResolvedValue([summary]);
+  vi.spyOn(api, 'call').mockResolvedValue(record);
+  vi.spyOn(api, 'profile').mockResolvedValue({
+    lead_level: 'very_high',
+    call_status: '已接通',
+    purchase_plan: '有购车计划',
+    budget: '25万',
+    intended_model: '亚洲龙',
+    wechat_intent: '同意添加微信',
+    conversation_summary: '意向明确，已同意加微信发报价。',
+    follow_up_action: 'wechat_follow_up',
+    needs_human: false,
+    do_not_call: false,
+  });
+  render(<HistoryPage />);
+  await ready();
+  expect(await screen.findByText('超高意向')).toBeInTheDocument();
+  expect(screen.getByText('亚洲龙')).toBeInTheDocument();
+  expect(screen.getByText('微信跟进')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: '导出档案 CSV' })).toHaveAttribute('href', '/api/crm/exports?format=csv');
+  expect(screen.getByRole('link', { name: 'JSONL' })).toHaveAttribute('href', '/api/crm/exports?format=jsonl');
 });

@@ -13,10 +13,12 @@ from pipecat.frames.frames import (
     EndFrame,
     Frame,
     LLMRunFrame,
+    MetricsFrame,
     TranscriptionFrame,
     TTSSpeakFrame,
     VADUserStoppedSpeakingFrame,
 )
+from pipecat.metrics.metrics import LLMUsageMetricsData
 from pipecat.observers.error_observer import ErrorEvent, ErrorObserver
 from pipecat.observers.speaking_observer import SpeakingObserver, SpeechEvent, SpeechEventKind
 from pipecat.observers.user_bot_latency_observer import LatencyBreakdown, UserBotLatencyObserver
@@ -31,6 +33,7 @@ from pipecat.processors.aggregators.llm_response_universal import (
     UserTurnStoppedMessage,
 )
 from pipecat.processors.aggregators.llm_text_processor import LLMTextProcessor
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.processors.frameworks.rtvi import RTVIObserverParams, RTVIProcessor
 from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.turns.types import ProcessFrameResult
@@ -40,11 +43,12 @@ from pipecat.turns.user_turn_controller import UserTurnController
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
+from llmautotel.ambient import AmbientNoiseMixer, AmbientNoiseProcessor
 from llmautotel.conversation import InterruptedResponseContext
 from llmautotel.dialogue import DialogueGuidance, DialogueManager
 from llmautotel.hangup import HangupController
 from llmautotel.latency import turn_latency
-from llmautotel.models import AppSettings, TurnLatency
+from llmautotel.models import AppSettings, TokenUsage, TurnLatency
 from llmautotel.playback import SpeechPlaybackSpeed
 from llmautotel.prompts import consultation_system_prompt, sales_system_prompt
 from llmautotel.providers import ProviderServices, create_services
@@ -65,6 +69,33 @@ class VoiceCallbacks:
     on_message: Callable[[TranscriptRole, str, bool, str], Awaitable[None]]
     on_error: Callable[[str], Awaitable[None]]
     on_latency: Callable[[TurnLatency], Awaitable[None]] | None = None
+    on_usage: Callable[[TokenUsage], Awaitable[None]] | None = None
+
+
+class _UsageCapture(FrameProcessor):
+    """捕获 Pipecat LLM 指标帧并汇总 token 用量。"""
+
+    def __init__(self, on_usage: Callable[[TokenUsage], Awaitable[None]] | None) -> None:
+        super().__init__()
+        self._on_usage = on_usage
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        await super().process_frame(frame, direction)
+        if (
+            self._on_usage is not None
+            and direction == FrameDirection.DOWNSTREAM
+            and isinstance(frame, MetricsFrame)
+        ):
+            for metric in frame.data:
+                if isinstance(metric, LLMUsageMetricsData):
+                    usage = TokenUsage(
+                        prompt_tokens=max(0, metric.value.prompt_tokens),
+                        completion_tokens=max(0, metric.value.completion_tokens),
+                        total_tokens=max(0, metric.value.total_tokens),
+                    )
+                    if usage.prompt_tokens or usage.completion_tokens or usage.total_tokens:
+                        await self._on_usage(usage)
+        await self.push_frame(frame, direction)
 
 
 class FinalTranscriptUserTurnStopStrategy(SpeechTimeoutUserTurnStopStrategy):
@@ -233,9 +264,22 @@ class VoiceSession:
                     raise ValueError("语音会话缺少传输连接")
                 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
+                mixer = (
+                    AmbientNoiseMixer(
+                        enabled=self._settings.voice.ambient_noise_enabled,
+                        level=self._settings.voice.ambient_noise_level,
+                    )
+                    if self._settings.voice.ambient_noise_enabled
+                    and self._settings.voice.ambient_noise_level > 0
+                    else None
+                )
                 transport = SmallWebRTCTransport(
                     webrtc_connection=self._connection,
-                    params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
+                    params=TransportParams(
+                        audio_in_enabled=True,
+                        audio_out_enabled=True,
+                        audio_out_mixer=mixer,
+                    ),
                 )
             context = LLMContext(
                 [{"role": "system", "content": conversation_prompt(self._settings)}]
@@ -307,14 +351,28 @@ class VoiceSession:
                 # 保证背景消息紧邻最新用户发言（模型优先看到最新用户消息）。
                 pipeline_stages.append(DialogueGuidance(self._dialogue))
             pipeline_stages.append(conversation.input())
+            phone_ambient = (
+                [
+                    AmbientNoiseProcessor(
+                        enabled=self._settings.voice.ambient_noise_enabled,
+                        level=self._settings.voice.ambient_noise_level,
+                    )
+                ]
+                if self._transport is not None
+                and self._settings.voice.ambient_noise_enabled
+                and self._settings.voice.ambient_noise_level > 0
+                else []
+            )
             pipeline_stages.extend(
                 [
                     self._services.llm,
+                    _UsageCapture(self._callbacks.on_usage),
                     SpeechTextGuard(),
                     conversation.generated(),
                     *text_processors,
                     self._services.tts,
                     SpeechPlaybackSpeed(self._settings.voice.playback_speed),
+                    *phone_ambient,
                     transport.output(),
                     conversation.output(),
                     hangup,

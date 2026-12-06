@@ -3,8 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { api } from '../api';
+import { ConversationPage } from '../components/ConversationPage';
 import { HistoryPage } from '../components/HistoryPage';
-import { SettingsPage } from '../components/SettingsPage';
 import { TelephonePage } from '../components/TelephonePage';
 import { callSource, conversationMode, type CallRecord, type InboundProviderStatus, type Settings, type TelephonyProvider } from '../types';
 import { fixtureSettings } from './fixtures';
@@ -62,7 +62,7 @@ describe('咨询配置和来电监控', () => {
   it('咨询和销售分别编辑，切换后保留旧目标和两组提示词，保存全部配置', async () => {
     const user = userEvent.setup();
     const save = vi.spyOn(api, 'saveSettings').mockResolvedValue(consultation);
-    render(<SettingsPage settings={consultation} onSave={vi.fn()} />);
+    render(<ConversationPage settings={consultation} onSave={vi.fn()} />);
     expect(screen.getByRole('combobox', { name: '对话模式' })).toHaveValue('consultation');
     expect(screen.queryByLabelText('销售目标')).not.toBeInTheDocument();
     await user.type(screen.getByLabelText(/咨询提示词/), '回答时先说明操作入口。');

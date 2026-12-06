@@ -344,3 +344,91 @@ class Store:
                         )
 
         await asyncio.to_thread(finalize)
+
+    async def usage_summary(self, known_accounts: list[str] | None = None) -> dict[str, Any]:
+        """汇总所有账号的通话次数、通话时长与 token 用量，全账号可见。"""
+
+        def read() -> dict[str, Any]:
+            with self._connect() as connection:
+                rows = connection.execute(
+                    "SELECT body FROM calls ORDER BY started_at DESC"
+                ).fetchall()
+            records = [CallRecord.model_validate_json(row[0]) for row in rows]
+            now_dt = datetime.now(UTC)
+
+            def empty_bucket(name: str) -> dict[str, Any]:
+                return {
+                    "account": name,
+                    "call_count": 0,
+                    "active_count": 0,
+                    "total_duration_seconds": 0.0,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                    "last_call_at": None,
+                }
+
+            buckets: dict[str, dict[str, Any]] = {}
+            for account in known_accounts or []:
+                if account and account not in buckets:
+                    buckets[account] = empty_bucket(account)
+
+            totals = empty_bucket("all")
+            recent_calls: list[dict[str, Any]] = []
+
+            for record in records:
+                account_key = record.account.strip() or "未归属"
+                bucket = buckets.setdefault(account_key, empty_bucket(account_key))
+                duration = _call_duration_seconds(record.started_at, record.ended_at, now_dt)
+                for target in (bucket, totals):
+                    target["call_count"] += 1
+                    if record.ended_at is None:
+                        target["active_count"] += 1
+                    target["total_duration_seconds"] = round(
+                        target["total_duration_seconds"] + duration, 1
+                    )
+                    target["prompt_tokens"] += record.usage.prompt_tokens
+                    target["completion_tokens"] += record.usage.completion_tokens
+                    target["total_tokens"] += record.usage.total_tokens
+                    if target["last_call_at"] is None or record.started_at > target["last_call_at"]:
+                        target["last_call_at"] = record.started_at
+                if len(recent_calls) < 30:
+                    recent_calls.append(
+                        {
+                            "id": record.id,
+                            "account": account_key,
+                            "started_at": record.started_at,
+                            "ended_at": record.ended_at,
+                            "status": record.status,
+                            "channel": record.channel,
+                            "pipeline": record.settings.get("voice", {}).get("pipeline", "local"),
+                            "duration_seconds": duration,
+                            "usage": record.usage.model_dump(mode="json"),
+                        }
+                    )
+
+            known_order = {name: idx for idx, name in enumerate(known_accounts or [])}
+            accounts = sorted(
+                buckets.values(),
+                key=lambda item: (
+                    1 if item["account"] == "未归属" else 0,
+                    known_order.get(item["account"], len(known_order)),
+                    item["account"],
+                ),
+            )
+            return {"totals": totals, "accounts": accounts, "recent_calls": recent_calls}
+
+        return await asyncio.to_thread(read)
+
+
+def _call_duration_seconds(started_at: str, ended_at: str | None, fallback_end: datetime) -> float:
+    try:
+        start = datetime.fromisoformat(started_at)
+        end = datetime.fromisoformat(ended_at) if ended_at else fallback_end
+    except ValueError:
+        return 0.0
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=UTC)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=UTC)
+    return round(max(0.0, (end - start).total_seconds()), 1)

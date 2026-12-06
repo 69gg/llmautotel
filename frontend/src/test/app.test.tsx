@@ -67,7 +67,7 @@ describe('工作台导航', () => {
     await user.click(await screen.findByRole('button', { name: '语音通话' }));
     await user.click(await screen.findByRole('button', { name: '开始通话' }));
     await screen.findByText('倾听中');
-    await user.click(screen.getAllByRole('button', { name: '对话配置' })[0]);
+    await user.click(screen.getAllByRole('button', { name: '对话模式' })[0]);
     const goal = await screen.findByLabelText('销售目标');
     await user.clear(goal);
     await user.type(goal, '新的目标');

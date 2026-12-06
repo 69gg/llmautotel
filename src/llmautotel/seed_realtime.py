@@ -288,6 +288,8 @@ class SeedRealtimeSession(RemoteVoiceSession):
                     self.opening_at = None
                     self.audio_started = False
                     await self.drain(marker)
+        if usage := (event.get("usage") or (event.get("response") or {}).get("usage")):
+            await self.emit_usage(usage)
 
     async def receive(self) -> None:
         assert self.socket is not None

@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from loguru import logger
 from pydantic import BaseModel, Field
 
+from llmautotel.auth import configured_accounts, resolve_account
 from llmautotel.config import RuntimeConfig
 from llmautotel.models import AppSettings, CallRecord
 from llmautotel.sessions import SessionManager
@@ -59,6 +60,16 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
     @app.get("/api/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/api/me")
+    async def current_user(request: Request) -> dict[str, str]:
+        return {"username": resolve_account(request)}
+
+    @app.get("/api/usage")
+    async def usage_summary(request: Request) -> dict[str, Any]:
+        return await request.app.state.store.usage_summary(
+            known_accounts=configured_accounts()
+        )
 
     @app.get("/api/settings")
     async def get_settings(request: Request) -> dict[str, Any]:
@@ -142,11 +153,13 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
 
     @app.post("/api/calls", status_code=201)
     async def start_call(request: Request) -> dict[str, Any]:
-        return await request.app.state.sessions.start()
+        return await request.app.state.sessions.start(account=resolve_account(request))
 
     @app.post("/api/telephony/calls", status_code=201)
     async def start_phone(body: PhoneRequest, request: Request) -> dict[str, Any]:
-        return await request.app.state.sessions.start_phone(body.provider, body.destination)
+        return await request.app.state.sessions.start_phone(
+            body.provider, body.destination, account=resolve_account(request)
+        )
 
     async def cloud_completion(
         provider: Literal["aliyun", "tencent"],

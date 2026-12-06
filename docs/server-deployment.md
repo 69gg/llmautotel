@@ -119,7 +119,7 @@ install -d -m 0700 /etc/llmautotel/acme /var/lib/llmautotel-certbot /var/log/llm
 
 替换 [Nginx HTTPS 模板](../deploy/nginx-https.conf.example) 的监听地址、公开 Origin（须含非默认端口）、公开 IP、证书、私钥、密码文件和后端地址，放入 Nginx `http` 上下文中的独立配置。签发证书后才启用模板。后端继续只监听本机；所有网页、静态资源、REST、配置、历史与 SDP／ICE 接口均由 Nginx Basic Auth 保护。模板拒绝其他浏览器 Origin，允许命令行省略 Origin；登录 Authorization 在代理到后端前清除。无需修改前端：浏览器登录后为同源请求发送鉴权。
 
-生成独立随机管理密码，不复用模型、云账号或 TURN 密钥。用 `openssl passwd -6 -stdin` 生成 crypt 哈希，按 `用户名:哈希` 保存为 `/etc/llmautotel/https.htpasswd`，由 root 持有、授予实际 Nginx worker 用户所在组读取、权限 `0640`。不要把密码作为命令参数、写入 Git 或输出到日志。供管理员取用的 `/etc/llmautotel/https-access.json` 应仅保存 URL、用户名和入口密码，root 持有、权限 `0600`；本机副本放在 Git 忽略的数据目录中并保持 `0600`。浏览器首次访问会显示登录框，使用该文件中的凭据。
+生成独立随机管理密码，不复用模型、云账号或 TURN 密钥。用 `openssl passwd -6 -stdin` 生成 crypt 哈希，按 `用户名:哈希` 保存为 `/etc/llmautotel/https.htpasswd`，由 root 持有、授予实际 Nginx worker 用户所在组读取、权限 `0640`。如需添加用于外部演示的同权限账号（例如 `showcase`），只需在 `/etc/llmautotel/https.htpasswd` 追加一行 `showcase:哈希` 即可，无需修改应用权限；Nginx 配置通过 `proxy_set_header X-Auth-User $remote_user;` 将已认证用户名传给后端用于通话归属与全账号用量统计（仍保持清除 `Authorization` 头）。不要把密码作为命令参数、写入 Git 或输出到日志。供管理员取用的 `/etc/llmautotel/https-access.json` 应仅保存 URL、用户名和入口密码，root 持有、权限 `0600`；本机副本放在 Git 忽略的数据目录中并保持 `0600`。浏览器首次访问会显示登录框，使用该文件中的凭据。
 
 配置和登录文件就绪后执行 `nginx -t` 并 reload，只重载 Nginx，不重启语音应用。不要用未经认证的健康接口作为公网特例。后续开通云电话时，另行配置其独立认证网关，不把管理密码交给云平台或解除整个入口的鉴权。
 

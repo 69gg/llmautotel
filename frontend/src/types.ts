@@ -47,6 +47,141 @@ export interface ProviderSettings {
   api_key_set: boolean;
 }
 
+export interface StoreInfo {
+  dealer_name: string;
+  brand: string;
+  store_name: string;
+  address: string;
+  phone: string;
+  hours: string;
+  navigation_keyword: string;
+  location_note: string;
+}
+
+export interface OfferInfo {
+  name: string;
+  models: string[];
+  amount: string;
+  conditions: string;
+  valid_from: string;
+  valid_to: string;
+  source?: string;
+  updated_at?: string;
+}
+
+export interface ModelInfo {
+  name: string;
+  trims: string[];
+  guide_price: string;
+  store_price: string;
+  stock: string;
+  offers?: OfferInfo[];
+}
+
+export interface FinancePolicy {
+  name: string;
+  models: string[];
+  interest_free_months: number | null;
+  down_payment: string;
+  terms: string;
+  fee: string;
+  conditions: string;
+  valid_from: string;
+  valid_to: string;
+  source?: string;
+  updated_at?: string;
+}
+
+export interface KnowledgeSettings {
+  store: StoreInfo;
+  models: ModelInfo[];
+  promotions: OfferInfo[];
+  finance: FinancePolicy[];
+}
+
+export interface OutboundSettings {
+  enabled: boolean;
+  timezone: string;
+  call_window_start: string;
+  call_window_end: string;
+  weekdays: number[];
+  max_attempts_per_contact: number;
+  retry_interval_minutes: number;
+  retry_on_no_answer: boolean;
+  retry_on_rejected: boolean;
+  retry_on_invalid: boolean;
+}
+
+export interface OutboundContact {
+  number: string;
+  attempts: number;
+  last_status: string;
+  last_attempt_at: string;
+  do_not_call: boolean;
+  do_not_call_reason: string;
+  updated_at: string;
+}
+
+export type LeadLevel = 'unconfirmed' | 'potential' | 'high' | 'very_high' | 'invalid';
+
+export interface CustomerProfile {
+  lead_level: LeadLevel;
+  call_status?: string;
+  purchase_plan?: string;
+  budget?: string;
+  intended_model?: string;
+  intended_trim?: string;
+  trade_in?: string;
+  trade_in_model?: string;
+  payment_method?: string;
+  customer_region?: string;
+  wechat_intent?: string;
+  conversation_summary?: string;
+  follow_up_action?: string;
+  needs_human?: boolean;
+  do_not_call?: boolean;
+  [field: string]: string | boolean | undefined;
+}
+
+export interface TokenUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+
+export interface AccountInfo {
+  username: string;
+}
+
+export interface AccountUsageBucket {
+  account: string;
+  call_count: number;
+  active_count: number;
+  total_duration_seconds: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  last_call_at: string | null;
+}
+
+export interface UsageCallItem {
+  id: string;
+  account: string;
+  started_at: string;
+  ended_at: string | null;
+  status: string;
+  channel: 'browser' | 'telephone';
+  pipeline: string;
+  duration_seconds: number;
+  usage: TokenUsage;
+}
+
+export interface UsageSummary {
+  totals: AccountUsageBucket;
+  accounts: AccountUsageBucket[];
+  recent_calls: UsageCallItem[];
+}
+
 export interface Settings {
   conversation: { mode: ConversationMode };
   consultation: ConversationConfig;
@@ -54,8 +189,23 @@ export interface Settings {
   asr: ProviderSettings & { protocol: AudioProtocol; language: string };
   llm: ProviderSettings & { thinking: ThinkingMode | null; reasoning_effort: ReasoningEffort | null };
   tts: ProviderSettings & { protocol: AudioProtocol; voice: string; sample_rate: number; instructions: string; streaming_input: boolean };
-  voice: { pipeline?: VoicePipeline; seed_realtime_voice?: string; realtime?: Partial<Record<CloudRealtimeProvider, { model: string; voice: string }>>; playback_speed?: number; vad_start_seconds: number; vad_stop_seconds: number; vad_confidence: number; response_chunking: 'first_clause' | 'sentence'; first_clause_min_chars: number; response_target_ms: number };
+  voice: {
+    pipeline?: VoicePipeline;
+    seed_realtime_voice?: string;
+    realtime?: Partial<Record<CloudRealtimeProvider, { model: string; voice: string }>>;
+    playback_speed?: number;
+    ambient_noise_enabled?: boolean;
+    ambient_noise_level?: number;
+    vad_start_seconds: number;
+    vad_stop_seconds: number;
+    vad_confidence: number;
+    response_chunking: 'first_clause' | 'sentence';
+    first_clause_min_chars: number;
+    response_target_ms: number;
+  };
   telephony: TelephonySettings;
+  knowledge?: KnowledgeSettings;
+  outbound?: OutboundSettings;
 }
 
 export type SettingsUpdate = Omit<Settings, ProviderName> & {
@@ -99,6 +249,8 @@ export interface CallRecord {
   direction?: 'inbound' | 'outbound' | null;
   caller?: string | null;
   state?: string;
+  account?: string;
+  usage?: TokenUsage;
 }
 
 export interface CallSummary extends Omit<CallRecord, 'settings' | 'transcript'> {
@@ -119,6 +271,35 @@ export interface StartCallResult {
 
 export type EndReason = 'user_hangup' | 'connection_lost';
 
+export const defaultKnowledge: KnowledgeSettings = {
+  store: {
+    dealer_name: '',
+    brand: '',
+    store_name: '',
+    address: '',
+    phone: '',
+    hours: '',
+    navigation_keyword: '',
+    location_note: '',
+  },
+  models: [],
+  promotions: [],
+  finance: [],
+};
+
+export const defaultOutbound: OutboundSettings = {
+  enabled: false,
+  timezone: 'Asia/Shanghai',
+  call_window_start: '09:00',
+  call_window_end: '20:00',
+  weekdays: [1, 2, 3, 4, 5, 6, 7],
+  max_attempts_per_contact: 3,
+  retry_interval_minutes: 240,
+  retry_on_no_answer: true,
+  retry_on_rejected: false,
+  retry_on_invalid: false,
+};
+
 export function settingsUpdate(settings: Settings, secrets: SecretDrafts, phoneSecrets: TelephonySecretDrafts = {}): SettingsUpdate {
   const provider = <T extends ProviderSettings>(value: T, secret: string | null) => {
     const { api_key_set: _isSet, ...publicValue } = value;
@@ -133,6 +314,8 @@ export function settingsUpdate(settings: Settings, secrets: SecretDrafts, phoneS
     tts: provider(settings.tts, secrets.tts),
     voice: settings.voice,
     telephony: telephonyUpdate(settings.telephony, phoneSecrets),
+    ...(settings.knowledge ? { knowledge: settings.knowledge } : {}),
+    ...(settings.outbound ? { outbound: settings.outbound } : {}),
   };
 }
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import struct
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -26,7 +27,8 @@ from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.workers.runner import WorkerRunner
 from websockets.asyncio.client import ClientConnection, connect
 
-from llmautotel.models import AppSettings, TurnLatency
+from llmautotel.ambient import AmbientNoiseMixer, AmbientNoiseProcessor
+from llmautotel.models import AppSettings, TurnLatency, parse_usage_payload
 from llmautotel.playback import SpeechPlaybackSpeed
 from llmautotel.voice import VoiceCallbacks
 
@@ -144,6 +146,11 @@ class RemoteVoiceSession:
         if self.worker is not None:
             await self.worker.rtvi.send_server_message(event)
 
+    async def emit_usage(self, payload: Mapping[str, Any] | None) -> None:
+        usage = parse_usage_payload(payload)
+        if usage is not None and self.callbacks.on_usage is not None:
+            await self.callbacks.on_usage(usage)
+
     async def state(self, state: str) -> None:
         await self.callbacks.on_state(state)
         await self.emit({"type": "state", "state": state})
@@ -208,6 +215,8 @@ class RemoteVoiceSession:
                         await self.callbacks.on_latency(entry)
                     if self.worker is not None:
                         await self.worker.rtvi.send_server_message(event)
+                elif kind == "usage":
+                    await self.emit_usage(event.get("usage"))
                 elif kind == "ended":
                     self.reason = event["reason"]
                     if self.worker is not None:
@@ -247,20 +256,48 @@ class RemoteVoiceSession:
             self.socket = await self.connect_provider()
             if self.reason is not None:
                 return self.reason
+            custom_transport = self.transport is not None
+            ambient_on = (
+                self.settings.voice.ambient_noise_enabled
+                and self.settings.voice.ambient_noise_level > 0
+            )
             if self.transport is None:
                 if self.connection is None:
                     raise ValueError("missing_transport")
                 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
+                mixer = (
+                    AmbientNoiseMixer(
+                        enabled=self.settings.voice.ambient_noise_enabled,
+                        level=self.settings.voice.ambient_noise_level,
+                    )
+                    if ambient_on
+                    else None
+                )
                 self.transport = SmallWebRTCTransport(
                     self.connection,
-                    params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
+                    params=TransportParams(
+                        audio_in_enabled=True,
+                        audio_out_enabled=True,
+                        audio_out_mixer=mixer,
+                    ),
                 )
+            phone_ambient = (
+                [
+                    AmbientNoiseProcessor(
+                        enabled=self.settings.voice.ambient_noise_enabled,
+                        level=self.settings.voice.ambient_noise_level,
+                    )
+                ]
+                if custom_transport and ambient_on
+                else []
+            )
             pipeline = Pipeline(
                 [
                     self.transport.input(),
                     self.input,
                     SpeechPlaybackSpeed(self.settings.voice.playback_speed),
+                    *phone_ambient,
                     self.transport.output(),
                     _RelayOutput(self),
                 ]

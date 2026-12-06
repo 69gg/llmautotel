@@ -1,5 +1,6 @@
 """应用配置和公开响应；密钥从不进入公开模型。"""
 
+from collections.abc import Mapping
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -126,6 +127,8 @@ class VoiceSettings(StrictModel):
     seed_realtime_voice: str = Field(default="zh_female_vv_jupiter_bigtts", min_length=1)
     realtime: dict[CloudRealtimeProvider, RealtimeModelSettings] = Field(default_factory=dict)
     playback_speed: float = Field(default=1.0, ge=0.8, le=1.5)
+    ambient_noise_enabled: bool = True
+    ambient_noise_level: float = Field(default=0.015, ge=0.0, le=0.2)
     vad_start_seconds: float = Field(default=0.1, ge=0.05, le=1)
     vad_stop_seconds: float = Field(default=0.3, ge=0.1, le=3)
     vad_confidence: float = Field(default=0.7, gt=0, lt=1)
@@ -218,15 +221,49 @@ class TurnLatency(StrictModel):
     streaming_asr_ms: float | None = Field(default=None, ge=0)
 
 
+class TokenUsage(StrictModel):
+    prompt_tokens: int = Field(default=0, ge=0)
+    completion_tokens: int = Field(default=0, ge=0)
+    total_tokens: int = Field(default=0, ge=0)
+
+    def add(self, other: "TokenUsage") -> "TokenUsage":
+        return TokenUsage(
+            prompt_tokens=self.prompt_tokens + other.prompt_tokens,
+            completion_tokens=self.completion_tokens + other.completion_tokens,
+            total_tokens=self.total_tokens + other.total_tokens,
+        )
+
+
+def parse_usage_payload(payload: Mapping[str, Any] | None) -> TokenUsage | None:
+    """兼容 OpenAI ChatCompletion 与 Realtime API 的用量字段。"""
+    if not isinstance(payload, Mapping):
+        return None
+
+    def _non_neg_int(key: str) -> int:
+        value = payload.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            return int(value)
+        return 0
+
+    prompt = _non_neg_int("prompt_tokens") or _non_neg_int("input_tokens")
+    completion = _non_neg_int("completion_tokens") or _non_neg_int("output_tokens")
+    total = _non_neg_int("total_tokens") or (prompt + completion)
+    if prompt == 0 and completion == 0 and total == 0:
+        return None
+    return TokenUsage(prompt_tokens=prompt, completion_tokens=completion, total_tokens=total)
+
+
 class CallRecord(StrictModel):
     id: str
     started_at: str
     ended_at: str | None = None
     status: Literal["connecting", "active", "ended", "failed"] = "connecting"
     end_reason: str | None = None
+    account: str = ""
     settings: dict[str, Any]
     transcript: list[TranscriptEntry] = Field(default_factory=list)
     latencies: list[TurnLatency] = Field(default_factory=list)
+    usage: TokenUsage = Field(default_factory=TokenUsage)
     channel: Literal["browser", "telephone"] = "browser"
     direction: Literal["inbound", "outbound"] | None = None
     caller: str | None = None

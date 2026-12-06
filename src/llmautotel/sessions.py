@@ -15,7 +15,7 @@ from aiortc import RTCIceServer
 from fastapi import HTTPException
 
 from llmautotel.knowledge import knowledge_models
-from llmautotel.models import AppSettings, CallRecord, TranscriptEntry, TurnLatency
+from llmautotel.models import AppSettings, CallRecord, TokenUsage, TranscriptEntry, TurnLatency
 from llmautotel.outbound import check_dial_allowed, now_local, outcome_from_record
 from llmautotel.profile import extract_profile
 from llmautotel.store import Store
@@ -131,7 +131,7 @@ class SessionManager:
         )
         self._connection_timeout = connection_timeout_seconds
 
-    async def start(self) -> dict[str, Any]:
+    async def start(self, *, account: str = "") -> dict[str, Any]:
         async with self._lock:
             if self._active is not None:
                 raise HTTPException(409, "已有一通对话进行中，请先挂断")
@@ -139,7 +139,12 @@ class SessionManager:
             missing = settings.missing_call_fields()
             if missing:
                 raise HTTPException(422, "请先配置：" + "、".join(missing))
-            record = CallRecord(id=str(uuid4()), started_at=now(), settings=settings.public())
+            record = CallRecord(
+                id=str(uuid4()),
+                started_at=now(),
+                account=account,
+                settings=settings.public(),
+            )
             active = ActiveCall(record, settings.model_copy(deep=True), self._handler_factory())
             await self.store.save_call(record)
             self._active = active
@@ -161,7 +166,9 @@ class SessionManager:
                 },
             }
 
-    async def start_phone(self, provider: TelephonyProviderName, number: str) -> dict[str, Any]:
+    async def start_phone(
+        self, provider: TelephonyProviderName, number: str, *, account: str = ""
+    ) -> dict[str, Any]:
         """与浏览器共用槽位，构造配置快照后才调度显式的外呼任务。"""
         from llmautotel.telephony.factory import missing_phone_fields
 
@@ -186,6 +193,7 @@ class SessionManager:
             record = CallRecord(
                 id=str(uuid4()),
                 started_at=now(),
+                account=account,
                 settings=settings.public(),
                 channel="telephone",
                 direction="outbound",
@@ -234,6 +242,7 @@ class SessionManager:
             record = CallRecord(
                 id=str(uuid4()),
                 started_at=now(),
+                account="inbound",
                 settings=settings.public(),
                 channel="telephone",
                 direction="inbound",
@@ -396,12 +405,19 @@ class SessionManager:
                 active.record.latencies.append(entry)
                 await self.store.save_call(active.record)
 
+        async def on_usage(delta: TokenUsage) -> None:
+            async with self._lock:
+                if self._active is not active:
+                    return
+                active.record.usage = active.record.usage.add(delta)
+                await self.store.save_call(active.record)
+
         reason = "disconnected"
         try:
             async with self._lock:
                 if self._active is not active or active.closing:
                     return
-            callbacks = VoiceCallbacks(on_state, on_message, on_error, on_latency)
+            callbacks = VoiceCallbacks(on_state, on_message, on_error, on_latency, on_usage)
             if active.incoming is not None:
                 active.voice = self._incoming_factory(
                     active.incoming, active.record.id, active.settings, callbacks

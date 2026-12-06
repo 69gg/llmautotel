@@ -14,7 +14,7 @@ from openai.types.chat import ChatCompletionChunk
 from pipecat.adapters.schemas.tools_schema import AdapterType, ToolsSchema
 from pipecat.processors.aggregators.llm_context import LLMContext
 
-from llmautotel.models import AppSettings, TranscriptEntry
+from llmautotel.models import AppSettings, TranscriptEntry, parse_usage_payload
 from llmautotel.providers import CompatibleLLMService
 from llmautotel.speech import _filter_chunk, _speech_aggregator
 from llmautotel.telephony.base import TelephonyError
@@ -269,6 +269,10 @@ class CloudVoiceSession:
                             )
                 if not self._current(generation):
                     return
+                if (usage := parse_usage_payload(payload.get("usage"))) is not None and (
+                    self.callbacks.on_usage is not None
+                ):
+                    await self.callbacks.on_usage(usage)
                 await self.callbacks.on_state("speaking")
                 if not self._current(generation):
                     return

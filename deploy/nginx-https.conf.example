@@ -29,6 +29,7 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Auth-User $remote_user;
         proxy_set_header Authorization "";
         proxy_set_header Connection "";
         proxy_buffering off;

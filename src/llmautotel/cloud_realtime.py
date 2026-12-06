@@ -438,6 +438,7 @@ class CloudRealtimeSession(RemoteVoiceSession):
         elif kind in {"response.cancelled", "response.canceled"}:
             await self.interrupt()
         elif kind == "response.done":
+            await self.emit_usage(response.get("usage") or event.get("usage"))
             status = response.get("status")
             if status == "failed":
                 await self.fail("实时语音模型生成失败，请检查服务状态。")

@@ -1,4 +1,4 @@
-import type { CallRecord, CallSummary, EndReason, InboundProviderStatus, Settings, SettingsUpdate, StartCallResult, TelephonyProvider, TelephonyProviderName } from './types';
+import type { AccountInfo, CallRecord, CallSummary, CustomerProfile, EndReason, InboundProviderStatus, OutboundContact, Settings, SettingsUpdate, StartCallResult, TelephonyProvider, TelephonyProviderName, UsageSummary } from './types';
 
 export class ApiError extends Error {
   constructor(message: string, public readonly status: number) {
@@ -33,6 +33,8 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  me: (signal?: AbortSignal) => request<AccountInfo>('/api/me', { signal }),
+  usage: (signal?: AbortSignal) => request<UsageSummary>('/api/usage', { signal }),
   settings: (signal?: AbortSignal) => request<Settings>('/api/settings', { signal }),
   saveSettings: (settings: SettingsUpdate) => request<Settings>('/api/settings', {
     method: 'PUT',
@@ -49,5 +51,12 @@ export const api = {
   }),
   calls: (signal?: AbortSignal) => request<CallSummary[]>('/api/calls', { signal }),
   call: (id: string, signal?: AbortSignal) => request<CallRecord>(`/api/calls/${encodeURIComponent(id)}`, { signal }),
+  profile: (id: string, signal?: AbortSignal) => request<CustomerProfile>(`/api/calls/${encodeURIComponent(id)}/profile`, { signal }),
+  outboundContacts: (signal?: AbortSignal) => request<OutboundContact[]>('/api/outbound/contacts', { signal }),
+  setDoNotCall: (number: string, enabled: boolean, reason = '') => request<{ number: string; do_not_call: boolean }>(`/api/outbound/contacts/${encodeURIComponent(number)}/do-not-call`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled, reason }),
+  }),
   deleteCall: (id: string) => request<void>(`/api/calls/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };

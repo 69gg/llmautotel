@@ -25,6 +25,7 @@ class ProbeUpstream(BaseHTTPRequestHandler):
         payload = json.dumps(
             {
                 "authorization": self.headers.get("Authorization"),
+                "auth_user": self.headers.get("X-Auth-User"),
                 "origin": self.headers.get("Origin"),
                 "host": self.headers.get("Host"),
                 "scheme": self.headers.get("X-Forwarded-Proto"),
@@ -193,6 +194,7 @@ class HTTPSDeploymentTests(unittest.TestCase):
         self.assertEqual(status, 200)
         payload = json.loads(body)
         self.assertIsNone(payload["authorization"])
+        self.assertEqual(payload["auth_user"], "fixture-user")
         self.assertEqual(payload["host"], f"127.0.0.1:{self.port}")
         self.assertEqual(payload["scheme"], "https")
 
