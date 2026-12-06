@@ -27,7 +27,7 @@ from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.workers.runner import WorkerRunner
 from websockets.asyncio.client import ClientConnection, connect
 
-from llmautotel.ambient import AmbientNoiseMixer, AmbientNoiseProcessor
+from llmautotel.ambient import AmbientNoiseProcessor, attach_continuous_ambience
 from llmautotel.models import AppSettings, TurnLatency, parse_usage_payload
 from llmautotel.playback import SpeechPlaybackSpeed
 from llmautotel.voice import VoiceCallbacks
@@ -266,21 +266,14 @@ class RemoteVoiceSession:
                     raise ValueError("missing_transport")
                 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
-                mixer = (
-                    AmbientNoiseMixer(
-                        enabled=self.settings.voice.ambient_noise_enabled,
-                        level=self.settings.voice.ambient_noise_level,
-                    )
-                    if ambient_on
-                    else None
-                )
                 self.transport = SmallWebRTCTransport(
                     self.connection,
-                    params=TransportParams(
-                        audio_in_enabled=True,
-                        audio_out_enabled=True,
-                        audio_out_mixer=mixer,
-                    ),
+                    params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
+                )
+                attach_continuous_ambience(
+                    self.transport,
+                    enabled=self.settings.voice.ambient_noise_enabled,
+                    level=self.settings.voice.ambient_noise_level,
                 )
             phone_ambient = (
                 [

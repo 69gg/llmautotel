@@ -43,7 +43,7 @@ from pipecat.turns.user_turn_controller import UserTurnController
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
-from llmautotel.ambient import AmbientNoiseMixer, AmbientNoiseProcessor
+from llmautotel.ambient import AmbientNoiseProcessor, attach_continuous_ambience
 from llmautotel.conversation import InterruptedResponseContext
 from llmautotel.dialogue import DialogueGuidance, DialogueManager
 from llmautotel.hangup import HangupController
@@ -264,22 +264,14 @@ class VoiceSession:
                     raise ValueError("语音会话缺少传输连接")
                 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
-                mixer = (
-                    AmbientNoiseMixer(
-                        enabled=self._settings.voice.ambient_noise_enabled,
-                        level=self._settings.voice.ambient_noise_level,
-                    )
-                    if self._settings.voice.ambient_noise_enabled
-                    and self._settings.voice.ambient_noise_level > 0
-                    else None
-                )
                 transport = SmallWebRTCTransport(
                     webrtc_connection=self._connection,
-                    params=TransportParams(
-                        audio_in_enabled=True,
-                        audio_out_enabled=True,
-                        audio_out_mixer=mixer,
-                    ),
+                    params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
+                )
+                attach_continuous_ambience(
+                    transport,
+                    enabled=self._settings.voice.ambient_noise_enabled,
+                    level=self._settings.voice.ambient_noise_level,
                 )
             context = LLMContext(
                 [{"role": "system", "content": conversation_prompt(self._settings)}]
@@ -297,7 +289,11 @@ class VoiceSession:
                 ToolsSchema(
                     standard_tools=[
                         *hangup.tools().standard_tools,
-                        *(self._dialogue.tools() if self._settings.conversation.mode == "sales" else []),
+                        *(
+                            self._dialogue.tools()
+                            if self._settings.conversation.mode == "sales"
+                            else []
+                        ),
                     ]
                 )
             )

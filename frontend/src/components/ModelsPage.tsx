@@ -147,7 +147,7 @@ export function ModelsPage({ settings, onSave }: { settings: Settings; onSave: (
             onChange={event => updateVoice('ambient_noise_enabled', event.target.checked)}
           />
           <span>启用拟真背景嘈杂声</span>
-          <small>模拟轻度办公与话务环境声，不会掩盖人声。</small>
+          <small>持续混入轻微大厅人群交谈底噪，打断或停顿时不中断。</small>
         </label>
         <label className="field range-field">
           <span>背景音量 <em>{Math.round((draft.voice.ambient_noise_level ?? 0.015) * 1000) / 10}%</em></span>

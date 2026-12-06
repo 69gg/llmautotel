@@ -15,6 +15,8 @@ from llmautotel.ambient import (
     AmbientNoiseGenerator,
     AmbientNoiseMixer,
     AmbientNoiseProcessor,
+    attach_continuous_ambience,
+    load_hall_ambience,
     synthesize_office_ambience,
 )
 from llmautotel.config import RuntimeConfig
@@ -39,6 +41,12 @@ def _make_runtime(tmp_path: Path) -> RuntimeConfig:
 
 
 def test_synthesize_office_ambience_and_mix() -> None:
+    hall = load_hall_ambience(24000)
+    assert hall.dtype == np.float32
+    assert len(hall) >= 24000 * 40
+    hall_rms = float(np.sqrt(np.mean(hall * hall)))
+    assert 0.95 <= hall_rms <= 1.05
+
     loop = synthesize_office_ambience(24000)
     assert loop.dtype == np.float32
     assert len(loop) == 24000 * 12
@@ -55,6 +63,33 @@ def test_synthesize_office_ambience_and_mix() -> None:
 
     disabled = AmbientNoiseGenerator(enabled=False, level=0.015)
     assert disabled.mix(silence, sample_rate=24000) == silence
+
+
+async def test_continuous_webrtc_track_ambience() -> None:
+    from pipecat.transports.smallwebrtc.transport import RawAudioTrack
+
+    track = RawAudioTrack(sample_rate=24000, auto_silence=True)
+
+    class FakeClient:
+        def __init__(self) -> None:
+            self._audio_output_track: RawAudioTrack | None = None
+
+        async def _handle_client_connected(self) -> None:
+            self._audio_output_track = track
+
+    class FakeTransport:
+        def __init__(self) -> None:
+            self._client = FakeClient()
+
+    transport = FakeTransport()
+    attach_continuous_ambience(transport, enabled=True, level=0.015)
+    await transport._client._handle_client_connected()
+    # 即使没有 TTS 音频（队列为空），连续 5 帧 10ms 输出都应包含非零底噪
+    for _ in range(5):
+        frame = await track.recv()
+        arr = frame.to_ndarray()
+        assert arr.shape == (1, 240)
+        assert int(np.max(np.abs(arr))) > 0
 
 
 async def test_ambient_mixer_and_processor() -> None:
