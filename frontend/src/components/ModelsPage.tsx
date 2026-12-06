@@ -137,7 +137,7 @@ export function ModelsPage({ settings, onSave }: { settings: Settings; onSave: (
       </div>
     </section>
     <section className="config-section" aria-labelledby="ambience-heading">
-      <div className="section-heading"><span className="section-index">03</span><div><h2 id="ambience-heading">环境底噪</h2><p>在通话下行混入轻度办公室环境声，让通话听感更自然。</p></div></div>
+      <div className="section-heading"><span className="section-index">03</span><div><h2 id="ambience-heading">环境底噪</h2><p>在通话下行混入轻度远场室内交谈底噪，兼顾自然听感与回声稳定。</p></div></div>
       <div className="form-content">
         <label className="provider-enabled">
           <input
@@ -147,24 +147,24 @@ export function ModelsPage({ settings, onSave }: { settings: Settings; onSave: (
             onChange={event => updateVoice('ambient_noise_enabled', event.target.checked)}
           />
           <span>启用拟真背景嘈杂声</span>
-          <small>持续混入轻微大厅人群交谈底噪，打断或停顿时不中断。</small>
+          <small>持续混入轻柔远场室内人群交谈底噪，打断或停顿时不中断。</small>
         </label>
         <label className="field range-field">
-          <span>背景音量 <em>{Math.round((draft.voice.ambient_noise_level ?? 0.015) * 1000) / 10}%</em></span>
+          <span>背景音量 <em>{Math.round((draft.voice.ambient_noise_level ?? 0.005) * 1000) / 10}%</em></span>
           <div className="range-row">
             <input
               aria-label="背景音量"
               type="range"
               min={0}
-              max={0.08}
-              step={0.005}
+              max={0.03}
+              step={0.001}
               disabled={!(draft.voice.ambient_noise_enabled ?? true)}
-              value={draft.voice.ambient_noise_level ?? 0.015}
+              value={draft.voice.ambient_noise_level ?? 0.005}
               onChange={event => updateVoice('ambient_noise_level', Number(event.target.value))}
             />
-            <span className="range-value">{(draft.voice.ambient_noise_level ?? 0.015).toFixed(3)}</span>
+            <span className="range-value">{(draft.voice.ambient_noise_level ?? 0.005).toFixed(3)}</span>
           </div>
-          <small>推荐 0.010–0.025（默认 0.015）；保存后下一通生效。</small>
+          <small>推荐 0.003–0.008（默认 0.005）；过高可能通过扬声器回声干扰开口检测，保存后下一通生效。</small>
         </label>
       </div>
     </section>

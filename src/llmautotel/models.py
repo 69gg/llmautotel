@@ -128,7 +128,7 @@ class VoiceSettings(StrictModel):
     realtime: dict[CloudRealtimeProvider, RealtimeModelSettings] = Field(default_factory=dict)
     playback_speed: float = Field(default=1.0, ge=0.8, le=1.5)
     ambient_noise_enabled: bool = True
-    ambient_noise_level: float = Field(default=0.015, ge=0.0, le=0.2)
+    ambient_noise_level: float = Field(default=0.005, ge=0.0, le=0.2)
     vad_start_seconds: float = Field(default=0.1, ge=0.05, le=1)
     vad_stop_seconds: float = Field(default=0.3, ge=0.1, le=3)
     vad_confidence: float = Field(default=0.7, gt=0, lt=1)

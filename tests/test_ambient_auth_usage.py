@@ -43,9 +43,14 @@ def _make_runtime(tmp_path: Path) -> RuntimeConfig:
 def test_synthesize_office_ambience_and_mix() -> None:
     hall = load_hall_ambience(24000)
     assert hall.dtype == np.float32
-    assert len(hall) >= 24000 * 40
+    assert len(hall) >= 24000 * 30
     hall_rms = float(np.sqrt(np.mean(hall * hall)))
     assert 0.95 <= hall_rms <= 1.05
+    # 远场交谈均衡：高频（>2kHz）占比极低，避免经 WebRTC 回声泄露触发误打断
+    fft = np.abs(np.fft.rfft(hall[:240000]))
+    freqs = np.fft.rfftfreq(240000, 1.0 / 24000)
+    high_ratio = float(np.sum(fft[freqs >= 2000] ** 2) / (np.sum(fft**2) + 1e-12))
+    assert high_ratio < 0.05
 
     loop = synthesize_office_ambience(24000)
     assert loop.dtype == np.float32
@@ -54,15 +59,17 @@ def test_synthesize_office_ambience_and_mix() -> None:
     assert 0.95 <= rms <= 1.05
 
     silence = b"\x00\x00" * 4800
-    gen = AmbientNoiseGenerator(enabled=True, level=0.015)
+    gen = AmbientNoiseGenerator(enabled=True, level=0.005)
     mixed = gen.mix(silence, sample_rate=24000)
     assert len(mixed) == len(silence)
     samples = np.frombuffer(mixed, dtype=np.int16).astype(np.float64)
     mixed_rms = float(np.sqrt(np.mean(samples * samples)))
-    assert 150.0 <= mixed_rms <= 1200.0
+    assert 80.0 <= mixed_rms <= 350.0
 
-    disabled = AmbientNoiseGenerator(enabled=False, level=0.015)
+    disabled = AmbientNoiseGenerator(enabled=False, level=0.005)
     assert disabled.mix(silence, sample_rate=24000) == silence
+
+    assert AppSettings().voice.ambient_noise_level == 0.005
 
 
 async def test_continuous_webrtc_track_ambience() -> None:
