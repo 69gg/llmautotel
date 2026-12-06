@@ -43,7 +43,7 @@ def _make_runtime(tmp_path: Path) -> RuntimeConfig:
 def test_synthesize_office_ambience_and_mix() -> None:
     hall = load_hall_ambience(24000)
     assert hall.dtype == np.float32
-    assert len(hall) >= 24000 * 30
+    assert len(hall) >= 24000 * 150
     hall_rms = float(np.sqrt(np.mean(hall * hall)))
     assert 0.95 <= hall_rms <= 1.05
     # 远场交谈均衡：高频（>2kHz）占比极低，避免经 WebRTC 回声泄露触发误打断

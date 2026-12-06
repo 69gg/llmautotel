@@ -1,7 +1,7 @@
 """拟真环境底噪加载、混音与 WebRTC 连续播放接入。
 
-底噪素材来源于 Wikimedia Commons CC0 授权的真实室内交谈环境录音
-（File:Cafe_ambiance.ogg 去峰值、柔和室内声学均衡与交叉淡入淡出循环版）。
+底噪素材来源于 Freesound CC0 授权的真实客服办公环境录音
+（Office ambience - call center 3 by leonelmail，约 180 秒无短循环天然交谈底声）。
 """
 
 from __future__ import annotations
