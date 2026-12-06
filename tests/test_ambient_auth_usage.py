@@ -59,17 +59,17 @@ def test_synthesize_office_ambience_and_mix() -> None:
     assert 0.95 <= rms <= 1.05
 
     silence = b"\x00\x00" * 4800
-    gen = AmbientNoiseGenerator(enabled=True, level=0.005)
+    gen = AmbientNoiseGenerator(enabled=True, level=0.014)
     mixed = gen.mix(silence, sample_rate=24000)
     assert len(mixed) == len(silence)
     samples = np.frombuffer(mixed, dtype=np.int16).astype(np.float64)
     mixed_rms = float(np.sqrt(np.mean(samples * samples)))
-    assert 80.0 <= mixed_rms <= 350.0
+    assert 150.0 <= mixed_rms <= 1200.0
 
-    disabled = AmbientNoiseGenerator(enabled=False, level=0.005)
+    disabled = AmbientNoiseGenerator(enabled=False, level=0.014)
     assert disabled.mix(silence, sample_rate=24000) == silence
 
-    assert AppSettings().voice.ambient_noise_level == 0.005
+    assert AppSettings().voice.ambient_noise_level == 0.014
 
 
 async def test_continuous_webrtc_track_ambience() -> None:
@@ -170,7 +170,12 @@ async def test_usage_capture_and_seed_realtime_usage() -> None:
             "response": {"usage": {"input_tokens": 80, "output_tokens": 25, "total_tokens": 105}},
         }
     )
-    assert seed_usage == [TokenUsage(prompt_tokens=80, completion_tokens=25, total_tokens=105)]
+    session.record_audio_usage(input_bytes=32000, output_bytes=96000)
+    await session.flush_audio_usage()
+    assert seed_usage == [
+        TokenUsage(prompt_tokens=80, completion_tokens=25, total_tokens=105),
+        TokenUsage(audio_input_seconds=1.0, audio_output_seconds=2.0),
+    ]
 
 
 async def test_account_resolution_call_attribution_and_shared_usage_api(tmp_path: Path) -> None:
@@ -205,7 +210,7 @@ async def test_account_resolution_call_attribution_and_shared_usage_api(tmp_path
             status="ended",
             account="showcase",
             settings=settings.public(),
-            usage=TokenUsage(prompt_tokens=60, completion_tokens=20, total_tokens=80),
+            usage=TokenUsage(audio_input_seconds=4.5, audio_output_seconds=8.0),
         )
     )
 
@@ -228,11 +233,16 @@ async def test_account_resolution_call_attribution_and_shared_usage_api(tmp_path
             data = res.json()
             assert data["totals"]["call_count"] == 2
             assert data["totals"]["total_duration_seconds"] == 120.0
-            assert data["totals"]["total_tokens"] == 220
+            assert data["totals"]["total_tokens"] == 140
+            assert data["totals"]["billable_minutes"] == 1
+            assert data["totals"]["audio_input_seconds"] == 4.5
+            assert data["totals"]["audio_output_seconds"] == 8.0
             by_name = {item["account"]: item for item in data["accounts"]}
             assert by_name["llmautotel"]["total_tokens"] == 140
             assert by_name["llmautotel"]["total_duration_seconds"] == 90.0
-            assert by_name["showcase"]["total_tokens"] == 80
+            assert by_name["showcase"]["total_tokens"] == 0
+            assert by_name["showcase"]["billable_minutes"] == 1
+            assert by_name["showcase"]["duration_call_count"] == 1
             assert by_name["showcase"]["total_duration_seconds"] == 30.0
 
         # 演示账号发起的通话记录归属到 showcase，且权限与主账号一致

@@ -86,7 +86,7 @@ def load_hall_ambience(sample_rate: int) -> np.ndarray:
 class AmbientNoiseGenerator:
     """循环大厅底噪生成器与 16-bit PCM 混音器。"""
 
-    def __init__(self, *, enabled: bool = True, level: float = 0.005) -> None:
+    def __init__(self, *, enabled: bool = True, level: float = 0.014) -> None:
         self.enabled = enabled
         self.level = max(0.0, min(0.2, float(level)))
         self._sample_rate = 0
@@ -172,7 +172,7 @@ def _wrap_audio_track(track: Any, generator: AmbientNoiseGenerator) -> None:
 
 
 def attach_continuous_ambience(
-    transport: Any, *, enabled: bool = True, level: float = 0.005
+    transport: Any, *, enabled: bool = True, level: float = 0.014
 ) -> None:
     """为 SmallWebRTCTransport 挂接连续背景底噪，不受队列打断或静默空帧影响。"""
     if not enabled or level <= 0:
@@ -202,7 +202,7 @@ def attach_continuous_ambience(
 class AmbientNoiseMixer(BaseAudioMixer):
     """兼容 Pipecat OutputTransport 的连续背景音混音器。"""
 
-    def __init__(self, *, enabled: bool = True, level: float = 0.005) -> None:
+    def __init__(self, *, enabled: bool = True, level: float = 0.014) -> None:
         self._generator = AmbientNoiseGenerator(enabled=enabled, level=level)
 
     async def start(self, sample_rate: int) -> None:
@@ -222,7 +222,7 @@ class AmbientNoiseMixer(BaseAudioMixer):
 class AmbientNoiseProcessor(FrameProcessor):
     """在电话媒体输出前为 TTS 音频帧混入轻度背景声（避免在静默期触发外呼缓冲）。"""
 
-    def __init__(self, *, enabled: bool = True, level: float = 0.005) -> None:
+    def __init__(self, *, enabled: bool = True, level: float = 0.014) -> None:
         super().__init__()
         self._generator = AmbientNoiseGenerator(enabled=enabled, level=level)
 

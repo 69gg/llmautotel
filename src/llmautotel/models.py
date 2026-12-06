@@ -128,7 +128,7 @@ class VoiceSettings(StrictModel):
     realtime: dict[CloudRealtimeProvider, RealtimeModelSettings] = Field(default_factory=dict)
     playback_speed: float = Field(default=1.0, ge=0.8, le=1.5)
     ambient_noise_enabled: bool = True
-    ambient_noise_level: float = Field(default=0.005, ge=0.0, le=0.2)
+    ambient_noise_level: float = Field(default=0.014, ge=0.0, le=0.2)
     vad_start_seconds: float = Field(default=0.1, ge=0.05, le=1)
     vad_stop_seconds: float = Field(default=0.3, ge=0.1, le=3)
     vad_confidence: float = Field(default=0.7, gt=0, lt=1)
@@ -225,12 +225,16 @@ class TokenUsage(StrictModel):
     prompt_tokens: int = Field(default=0, ge=0)
     completion_tokens: int = Field(default=0, ge=0)
     total_tokens: int = Field(default=0, ge=0)
+    audio_input_seconds: float = Field(default=0.0, ge=0)
+    audio_output_seconds: float = Field(default=0.0, ge=0)
 
     def add(self, other: "TokenUsage") -> "TokenUsage":
         return TokenUsage(
             prompt_tokens=self.prompt_tokens + other.prompt_tokens,
             completion_tokens=self.completion_tokens + other.completion_tokens,
             total_tokens=self.total_tokens + other.total_tokens,
+            audio_input_seconds=round(self.audio_input_seconds + other.audio_input_seconds, 1),
+            audio_output_seconds=round(self.audio_output_seconds + other.audio_output_seconds, 1),
         )
 
 

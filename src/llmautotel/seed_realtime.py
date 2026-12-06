@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
-from pipecat.frames.frames import InterruptionFrame, TTSAudioRawFrame, TTSStartedFrame
+from pipecat.frames.frames import InterruptionFrame, TTSStartedFrame
 from websockets.asyncio.client import ClientConnection, connect
 
 from llmautotel.models import AppSettings, LatencyPart, TurnLatency
@@ -264,7 +264,7 @@ class SeedRealtimeSession(RemoteVoiceSession):
                     self.audio_started = True
                     await self.state("speaking")
                     await self.input.push_frame(TTSStartedFrame())
-                await self.input.push_frame(TTSAudioRawFrame(audio, self.output_rate, 1))
+                await self.push_tts_audio(audio, self.output_rate)
                 if first_pcm:
                     await self.record_first_pcm(received_at)
         elif kind.startswith("response.output_"):

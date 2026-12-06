@@ -147,6 +147,8 @@ export interface TokenUsage {
   prompt_tokens: number;
   completion_tokens: number;
   total_tokens: number;
+  audio_input_seconds?: number;
+  audio_output_seconds?: number;
 }
 
 export interface AccountInfo {
@@ -158,6 +160,12 @@ export interface AccountUsageBucket {
   call_count: number;
   active_count: number;
   total_duration_seconds: number;
+  duration_call_count?: number;
+  token_call_count?: number;
+  realtime_duration_seconds?: number;
+  billable_minutes?: number;
+  audio_input_seconds?: number;
+  audio_output_seconds?: number;
   prompt_tokens: number;
   completion_tokens: number;
   total_tokens: number;
@@ -172,7 +180,9 @@ export interface UsageCallItem {
   status: string;
   channel: 'browser' | 'telephone';
   pipeline: string;
+  billing_mode?: 'tokens' | 'duration';
   duration_seconds: number;
+  billable_minutes?: number;
   usage: TokenUsage;
 }
 

@@ -37,6 +37,12 @@ describe('账号区分、底噪设置与全账号用量统计', () => {
         call_count: 5,
         active_count: 0,
         total_duration_seconds: 185,
+        duration_call_count: 2,
+        token_call_count: 3,
+        realtime_duration_seconds: 60,
+        billable_minutes: 1,
+        audio_input_seconds: 5.5,
+        audio_output_seconds: 12.0,
         prompt_tokens: 1200,
         completion_tokens: 450,
         total_tokens: 1650,
@@ -48,9 +54,15 @@ describe('账号区分、底噪设置与全账号用量统计', () => {
           call_count: 3,
           active_count: 0,
           total_duration_seconds: 125,
-          prompt_tokens: 800,
-          completion_tokens: 300,
-          total_tokens: 1100,
+          duration_call_count: 0,
+          token_call_count: 3,
+          realtime_duration_seconds: 0,
+          billable_minutes: 0,
+          audio_input_seconds: 0,
+          audio_output_seconds: 0,
+          prompt_tokens: 1200,
+          completion_tokens: 450,
+          total_tokens: 1650,
           last_call_at: '2026-12-06T12:00:00Z',
         },
         {
@@ -58,9 +70,15 @@ describe('账号区分、底噪设置与全账号用量统计', () => {
           call_count: 2,
           active_count: 0,
           total_duration_seconds: 60,
-          prompt_tokens: 400,
-          completion_tokens: 150,
-          total_tokens: 550,
+          duration_call_count: 2,
+          token_call_count: 0,
+          realtime_duration_seconds: 60,
+          billable_minutes: 1,
+          audio_input_seconds: 5.5,
+          audio_output_seconds: 12.0,
+          prompt_tokens: 0,
+          completion_tokens: 0,
+          total_tokens: 0,
           last_call_at: '2026-12-06T11:30:00Z',
         },
       ],
@@ -73,15 +91,19 @@ describe('账号区分、底噪设置与全账号用量统计', () => {
           status: 'ended',
           channel: 'browser',
           pipeline: 'seed_realtime',
+          billing_mode: 'duration',
           duration_seconds: 60,
-          usage: { prompt_tokens: 400, completion_tokens: 150, total_tokens: 550 },
+          billable_minutes: 1,
+          usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, audio_input_seconds: 5.5, audio_output_seconds: 12.0 },
         },
       ],
     });
 
     render(<UsagePage currentUser="showcase" />);
     expect(await screen.findByText('全账号用量统计')).toBeInTheDocument();
-    expect(screen.getByText('1,650')).toBeInTheDocument();
+    expect(screen.getAllByText('1,650').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('1 分钟').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('—（按时长）').length).toBe(3);
     const accountsRegion = screen.getByRole('region', { name: '各账号通话与 Token 用量汇总' });
     expect(within(accountsRegion).getByText('llmautotel')).toBeInTheDocument();
     expect(within(accountsRegion).getByText('showcase')).toBeInTheDocument();

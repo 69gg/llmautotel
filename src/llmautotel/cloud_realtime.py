@@ -13,11 +13,11 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 from uuid import uuid4
 
+from loguru import logger
 from pipecat.audio.utils import create_stream_resampler
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams, VADState
-from pipecat.frames.frames import InterruptionFrame, TTSAudioRawFrame, TTSStartedFrame
-from loguru import logger
+from pipecat.frames.frames import InterruptionFrame, TTSStartedFrame
 from websockets.asyncio.client import ClientConnection, connect
 
 from llmautotel.models import AppSettings, CloudRealtimeProvider, LatencyPart, TurnLatency
@@ -426,7 +426,7 @@ class CloudRealtimeSession(RemoteVoiceSession):
                     self.has_audio = True
                     await self.state("speaking")
                     await self.input.push_frame(TTSStartedFrame())
-                await self.input.push_frame(TTSAudioRawFrame(pcm, self.output_rate, 1))
+                await self.push_tts_audio(pcm, self.output_rate)
                 if first_audio:
                     await self.record_first_audio(received_at)
         elif kind == "response.audio_transcript.delta":

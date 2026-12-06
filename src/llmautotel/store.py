@@ -2,11 +2,12 @@
 
 import asyncio
 import json
+import math
 import os
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from llmautotel.models import AppSettings, CallRecord
 
@@ -133,7 +134,12 @@ class Store:
                     (number,),
                 ).fetchone()
             if row is None:
-                return {"attempts": 0, "last_status": "", "last_attempt_at": "", "do_not_call": False}
+                return {
+                    "attempts": 0,
+                    "last_status": "",
+                    "last_attempt_at": "",
+                    "do_not_call": False,
+                }
             return {
                 "attempts": row[0],
                 "last_status": row[1],
@@ -150,7 +156,8 @@ class Store:
         def write() -> None:
             with self._connect() as connection:
                 connection.execute(
-                    "INSERT INTO contacts (number, attempts, last_status, last_attempt_at, updated_at)"
+                    "INSERT INTO contacts"
+                    " (number, attempts, last_status, last_attempt_at, updated_at)"
                     " VALUES (?, 1, 'dialing', ?, ?)"
                     " ON CONFLICT(number) DO UPDATE SET attempts = attempts + 1,"
                     " last_status = 'dialing', last_attempt_at = excluded.last_attempt_at,"
@@ -362,6 +369,12 @@ class Store:
                     "call_count": 0,
                     "active_count": 0,
                     "total_duration_seconds": 0.0,
+                    "duration_call_count": 0,
+                    "token_call_count": 0,
+                    "realtime_duration_seconds": 0.0,
+                    "billable_minutes": 0,
+                    "audio_input_seconds": 0.0,
+                    "audio_output_seconds": 0.0,
                     "prompt_tokens": 0,
                     "completion_tokens": 0,
                     "total_tokens": 0,
@@ -380,12 +393,29 @@ class Store:
                 account_key = record.account.strip() or "未归属"
                 bucket = buckets.setdefault(account_key, empty_bucket(account_key))
                 duration = _call_duration_seconds(record.started_at, record.ended_at, now_dt)
+                pipeline = record.settings.get("voice", {}).get("pipeline", "local")
+                billing_mode = _call_billing_mode(record, pipeline)
+                billable_minutes = _billable_minutes(duration) if billing_mode == "duration" else 0
                 for target in (bucket, totals):
                     target["call_count"] += 1
                     if record.ended_at is None:
                         target["active_count"] += 1
                     target["total_duration_seconds"] = round(
                         target["total_duration_seconds"] + duration, 1
+                    )
+                    if billing_mode == "duration":
+                        target["duration_call_count"] += 1
+                        target["realtime_duration_seconds"] = round(
+                            target["realtime_duration_seconds"] + duration, 1
+                        )
+                        target["billable_minutes"] += billable_minutes
+                    else:
+                        target["token_call_count"] += 1
+                    target["audio_input_seconds"] = round(
+                        target["audio_input_seconds"] + record.usage.audio_input_seconds, 1
+                    )
+                    target["audio_output_seconds"] = round(
+                        target["audio_output_seconds"] + record.usage.audio_output_seconds, 1
                     )
                     target["prompt_tokens"] += record.usage.prompt_tokens
                     target["completion_tokens"] += record.usage.completion_tokens
@@ -401,8 +431,10 @@ class Store:
                             "ended_at": record.ended_at,
                             "status": record.status,
                             "channel": record.channel,
-                            "pipeline": record.settings.get("voice", {}).get("pipeline", "local"),
+                            "pipeline": pipeline,
+                            "billing_mode": billing_mode,
                             "duration_seconds": duration,
+                            "billable_minutes": billable_minutes,
                             "usage": record.usage.model_dump(mode="json"),
                         }
                     )
@@ -419,6 +451,23 @@ class Store:
             return {"totals": totals, "accounts": accounts, "recent_calls": recent_calls}
 
         return await asyncio.to_thread(read)
+
+
+def _call_billing_mode(record: CallRecord, pipeline: str) -> Literal["tokens", "duration"]:
+    if (
+        record.usage.total_tokens > 0
+        or record.usage.prompt_tokens > 0
+        or record.usage.completion_tokens > 0
+        or pipeline in {"local", "gpu"}
+    ):
+        return "tokens"
+    return "duration"
+
+
+def _billable_minutes(duration_seconds: float) -> int:
+    if duration_seconds <= 0:
+        return 0
+    return max(1, math.ceil(duration_seconds / 60.0))
 
 
 def _call_duration_seconds(started_at: str, ended_at: str | None, fallback_end: datetime) -> float:

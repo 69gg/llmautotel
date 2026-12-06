@@ -28,7 +28,7 @@ from pipecat.workers.runner import WorkerRunner
 from websockets.asyncio.client import ClientConnection, connect
 
 from llmautotel.ambient import AmbientNoiseProcessor, attach_continuous_ambience
-from llmautotel.models import AppSettings, TurnLatency, parse_usage_payload
+from llmautotel.models import AppSettings, TokenUsage, TurnLatency, parse_usage_payload
 from llmautotel.playback import SpeechPlaybackSpeed
 from llmautotel.voice import VoiceCallbacks
 
@@ -82,6 +82,7 @@ class _RelayInput(FrameProcessor):
                 if frame.sample_rate != self.owner.input_rate or frame.num_channels != 1:
                     await self.owner.fail("实时管线输入音频格式无效。")
                 else:
+                    self.owner.record_audio_usage(input_bytes=len(frame.audio))
                     await self.owner.send_audio(frame.audio)
             return
         await self.push_frame(frame, direction)
@@ -124,6 +125,8 @@ class RemoteVoiceSession:
         self.generation = 0
         self.reason: str | None = None
         self.input = _RelayInput(self)
+        self._pending_in_audio_bytes = 0
+        self._pending_out_audio_bytes = 0
 
     async def send(self, message: bytes | dict[str, Any]) -> None:
         if self.socket is not None:
@@ -151,6 +154,37 @@ class RemoteVoiceSession:
         if usage is not None and self.callbacks.on_usage is not None:
             await self.callbacks.on_usage(usage)
 
+    def record_audio_usage(self, *, input_bytes: int = 0, output_bytes: int = 0) -> None:
+        if input_bytes > 0:
+            self._pending_in_audio_bytes += input_bytes
+        if output_bytes > 0:
+            self._pending_out_audio_bytes += output_bytes
+
+    async def flush_audio_usage(self) -> None:
+        if self.callbacks.on_usage is None:
+            self._pending_in_audio_bytes = 0
+            self._pending_out_audio_bytes = 0
+            return
+        in_bps = max(1, self.input_rate * 2)
+        out_bps = max(1, self.output_rate * 2)
+        in_secs = round(self._pending_in_audio_bytes / in_bps, 1)
+        out_secs = round(self._pending_out_audio_bytes / out_bps, 1)
+        if in_secs <= 0 and out_secs <= 0:
+            return
+        self._pending_in_audio_bytes = max(
+            0, self._pending_in_audio_bytes - int(round(in_secs * in_bps))
+        )
+        self._pending_out_audio_bytes = max(
+            0, self._pending_out_audio_bytes - int(round(out_secs * out_bps))
+        )
+        await self.callbacks.on_usage(
+            TokenUsage(audio_input_seconds=in_secs, audio_output_seconds=out_secs)
+        )
+
+    async def push_tts_audio(self, audio: bytes, sample_rate: int) -> None:
+        self.record_audio_usage(output_bytes=len(audio))
+        await self.input.push_frame(TTSAudioRawFrame(audio, sample_rate, 1))
+
     async def state(self, state: str) -> None:
         await self.callbacks.on_state(state)
         await self.emit({"type": "state", "state": state})
@@ -162,6 +196,7 @@ class RemoteVoiceSession:
         await self.emit({"type": "transcript", "entry": entry})
 
     async def drain(self, marker: str) -> None:
+        await self.flush_audio_usage()
         await self.input.push_frame(TTSStoppedFrame())
         frame = TTSTextFrame("", aggregated_by="sentence")
         frame.metadata.update(gpu_drain=marker, gpu_generation=self.generation)
@@ -190,9 +225,7 @@ class RemoteVoiceSession:
                         raise ValueError("invalid_audio")
                     generation = struct.unpack("!I", packet[:4])[0]
                     if generation == self.generation:
-                        await self.input.push_frame(
-                            TTSAudioRawFrame(packet[4:], self.settings.tts.sample_rate, 1)
-                        )
+                        await self.push_tts_audio(packet[4:], self.settings.tts.sample_rate)
                     continue
                 event = json.loads(packet)
                 kind = event["type"]
@@ -327,6 +360,10 @@ class RemoteVoiceSession:
         except Exception:
             await self.fail(self.startup_error)
         finally:
+            try:
+                await self.flush_audio_usage()
+            except Exception:
+                pass
             if self.socket is not None:
                 await self.socket.close()
             if self.reader is not None:
