@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from uuid import uuid4
@@ -133,6 +133,18 @@ class WeComGatewayClient:
             "/v1/history/conversations",
             params={"limit": max(1, min(limit, 100))},
         )
+
+    async def get_cached_profile(
+        self, *, user_id: str | None = None, name: str | None = None
+    ) -> dict[str, Any]:
+        params: dict[str, str] = {}
+        if user_id:
+            params["user_id"] = user_id
+        elif name:
+            params["name"] = name
+        else:
+            raise WeComGatewayError("缺少名片查询标识")
+        return await self._request("GET", "/v1/history/profile", params=params)
 
     async def send_message(
         self,

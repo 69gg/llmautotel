@@ -97,13 +97,14 @@ class WeComSettings(BaseModel):
         *,
         conversation: str,
         conversation_id: str | None = None,
+        extra_identifiers: list[str] | tuple[str, ...] = (),
         is_group: bool = False,
         mentioned_me: bool = False,
     ) -> tuple[bool, str]:
         """判断当前会话与消息是否允许自动回复。"""
         candidates = {
             item.strip().casefold()
-            for item in (conversation, conversation_id or "")
+            for item in (conversation, conversation_id or "", *extra_identifiers)
             if item and item.strip()
         }
         blocked = {item.casefold() for item in self.blocked_conversations}

@@ -32,6 +32,7 @@ class IncomingWeComMessage:
     conversation_id: str | None
     sender_id: str | None
     sender_name: str | None
+    extra_identifiers: tuple[str, ...]
     text: str
     is_group: bool
     mentioned_me: bool
@@ -180,12 +181,30 @@ def parse_incoming_message(
     event_id = int(event_id_raw) if isinstance(event_id_raw, int) else 0
     timestamp = str(msg.get("sent_at") or msg.get("observed_at") or _now_iso())
 
+    extra_ids = tuple(
+        str(val).strip()
+        for key in (
+            "sender_id",
+            "sender_name",
+            "alias",
+            "acctid",
+            "wechat_id",
+            "wxid",
+            "remark",
+            "nickname",
+        )
+        if (val := fields.get(key)) and str(val).strip()
+    )
+    if sender_id and sender_id not in extra_ids:
+        extra_ids = (*extra_ids, sender_id)
+
     return IncomingWeComMessage(
         event_id=event_id,
         conversation=conversation,
         conversation_id=conversation_id,
         sender_id=sender_id,
         sender_name=sender_name,
+        extra_identifiers=extra_ids,
         text=text,
         is_group=is_group,
         mentioned_me=mentioned_me,
@@ -391,9 +410,31 @@ class WeComService:
             self._stats["skipped"] += 1
             return "safety_paused"
 
+        extra_ids = list(incoming.extra_identifiers)
+        if (
+            wecom.reply_policy == "whitelist"
+            and not wecom.allows_conversation(
+                conversation=incoming.conversation,
+                conversation_id=incoming.conversation_id,
+                extra_identifiers=extra_ids,
+                is_group=incoming.is_group,
+                mentioned_me=incoming.mentioned_me,
+            )[0]
+        ):
+            # 尝试向 WeComPlease 缓存名片补查微信号/别名/备注，以支持按个微微信号配置白名单
+            extra_ids.extend(
+                await self._lookup_profile_identifiers(
+                    wecom=wecom,
+                    gateway=gateway,
+                    user_id=incoming.sender_id,
+                    name=incoming.sender_name or incoming.conversation,
+                )
+            )
+
         allowed, reason = wecom.allows_conversation(
             conversation=incoming.conversation,
             conversation_id=incoming.conversation_id,
+            extra_identifiers=extra_ids,
             is_group=incoming.is_group,
             mentioned_me=incoming.mentioned_me,
         )
@@ -496,6 +537,53 @@ class WeComService:
         )
         store_map[key] = session
         return session
+
+    async def _lookup_profile_identifiers(
+        self,
+        *,
+        wecom: Any,
+        gateway: WeComGatewayClient | None,
+        user_id: str | None,
+        name: str | None,
+    ) -> list[str]:
+        if not user_id and not name:
+            return []
+        if gateway is None and (not wecom.gateway_url or not wecom.token_value()):
+            return []
+        client = gateway or WeComGatewayClient(wecom)
+        if not hasattr(client, "get_cached_profile"):
+            return []
+        owns_client = gateway is None
+        found: list[str] = []
+        try:
+            profile = await client.get_cached_profile(user_id=user_id, name=name)
+            fields = profile.get("fields") if isinstance(profile, dict) else None
+            if isinstance(fields, dict):
+                for key in (
+                    "alias",
+                    "acctid",
+                    "wechat_id",
+                    "wxid",
+                    "remark",
+                    "nickname",
+                    "name",
+                    "微信号",
+                    "备注",
+                ):
+                    val = fields.get(key)
+                    if isinstance(val, str) and val.strip():
+                        found.append(val.strip())
+            if isinstance(profile, dict):
+                for key in ("user_id", "name", "text"):
+                    val = profile.get(key)
+                    if isinstance(val, str) and val.strip():
+                        found.append(val.strip())
+        except WeComGatewayError:
+            pass
+        finally:
+            if owns_client:
+                await client.close()
+        return found
 
     def _is_recent_echo(self, session: _WeComSession, text: str) -> bool:
         now = monotonic()
