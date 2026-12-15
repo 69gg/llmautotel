@@ -134,6 +134,8 @@ describe('账号区分、底噪设置与全账号用量统计', () => {
 
     render(<App />);
     expect(await screen.findByText('当前账号 · showcase')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '搭建工作台' }));
+    expect(await screen.findByRole('heading', { name: '搭建销售流程' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '用量统计' }));
     expect(await screen.findByRole('heading', { name: '全账号用量统计' })).toBeInTheDocument();
   });

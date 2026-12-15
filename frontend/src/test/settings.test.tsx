@@ -1,11 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConversationPage } from '../components/ConversationPage';
 import { KnowledgePage } from '../components/KnowledgePage';
 import { ModelsPage } from '../components/ModelsPage';
 import { api } from '../api';
-import { settingsUpdate } from '../types';
+import { isRealtimePipeline, settingsUpdate, voiceModelsConfigured } from '../types';
 import { fixtureSettings } from './fixtures';
 
 afterEach(() => vi.restoreAllMocks());
@@ -87,5 +87,51 @@ describe('知识库与外呼策略配置', () => {
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
     expect(save.mock.calls[0][0].knowledge?.store.dealer_name).toBe('三元桥测试店');
     expect(save.mock.calls[0][0].knowledge?.models[0].name).toBe('亚洲龙');
+  });
+
+  it('外呼策略开关与次数上限保存', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'outboundContacts').mockResolvedValue([]);
+    const save = vi.spyOn(api, 'saveSettings').mockResolvedValue(fixtureSettings);
+    render(<KnowledgePage settings={fixtureSettings} onSave={vi.fn()} />);
+    await user.click(screen.getByLabelText('启用外呼策略'));
+    await user.clear(screen.getByLabelText('单号码累计拨打次数'));
+    await user.type(screen.getByLabelText('单号码累计拨打次数'), '5');
+    await user.click(screen.getAllByRole('button', { name: '保存配置' })[0]);
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0][0].outbound).toMatchObject({ enabled: true, max_attempts_per_contact: 5 });
+  });
+
+  it('展示拨打记录并可切换禁呼状态', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'outboundContacts').mockResolvedValue([
+      { number: '13800000000', attempts: 2, last_status: 'no_answer', last_attempt_at: '2026-12-02T04:00:00+00:00', do_not_call: false, do_not_call_reason: '', updated_at: '' },
+    ]);
+    const setDoNotCall = vi.spyOn(api, 'setDoNotCall').mockResolvedValue({ number: '13800000000', do_not_call: true });
+    render(<KnowledgePage settings={fixtureSettings} onSave={vi.fn()} />);
+    expect(await screen.findByText('13800000000')).toBeInTheDocument();
+    expect(screen.getByText('无人接听')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '加入禁呼 13800000000' }));
+    expect(setDoNotCall).toHaveBeenCalledWith('13800000000', true);
+  });
+});
+
+describe('实时链路配置校验', () => {
+  it('端到端实时语音不再要求三组本机模型', () => {
+    const realtime = { ...fixtureSettings, voice: { ...fixtureSettings.voice, pipeline: 'qwen_realtime' as const } };
+    const seed = { ...fixtureSettings, voice: { ...fixtureSettings.voice, pipeline: 'seed_realtime' as const } };
+    expect(isRealtimePipeline(realtime.voice.pipeline)).toBe(true);
+    expect(voiceModelsConfigured(realtime)).toBe(true);
+    expect(voiceModelsConfigured(seed)).toBe(true);
+    expect(voiceModelsConfigured(fixtureSettings)).toBe(false);
+  });
+
+  it('ModelsPage 固定火山 Seed-Realtime 并展示目录音色', () => {
+    render(<ModelsPage settings={fixtureSettings} onSave={vi.fn()} />);
+    const pipeline = screen.getByRole('combobox', { name: '处理链路' });
+    expect(pipeline).toHaveValue('seed_realtime');
+    expect(within(pipeline).getAllByRole('option')).toHaveLength(1);
+    const voice = screen.getByLabelText('Seed-Realtime 音色');
+    expect(within(voice).getByRole('option', { name: /客服·暖阳女声/ })).toBeInTheDocument();
   });
 });

@@ -4,10 +4,13 @@ import asyncio
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal
+from uuid import uuid4
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -15,9 +18,13 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from llmautotel.auth import configured_accounts, resolve_account
+from llmautotel.brochure import BrochureError, extract_brochure
 from llmautotel.config import RuntimeConfig
+from llmautotel.knowledge import Brochure, touch
 from llmautotel.models import AppSettings, CallRecord
 from llmautotel.sessions import SessionManager
+from llmautotel.sop import SopError, SopPublish, SopWorkbench, compile_sop
+from llmautotel.sop_publish import apply_publish
 from llmautotel.store import Store
 from llmautotel.telephony.catalog import provider_catalog
 from llmautotel.telephony.service import IncomingService
@@ -79,6 +86,67 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
     async def put_settings(settings: AppSettings, request: Request) -> dict[str, Any]:
         async with request.app.state.settings_lock:
             saved = await request.app.state.store.save_settings(settings)
+        return saved.public()
+
+    @app.post("/api/sop/preview")
+    async def preview_sop(graph: SopWorkbench) -> dict[str, str]:
+        try:
+            instructions, opening = compile_sop(graph)
+        except SopError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"instructions": instructions, "opening": opening}
+
+    @app.post("/api/sop/publish")
+    async def publish_sop(body: SopPublish, request: Request) -> dict[str, Any]:
+        async with request.app.state.settings_lock:
+            current = await request.app.state.store.get_settings()
+            try:
+                updated = apply_publish(current, body)
+            except SopError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            saved = await request.app.state.store.save_settings(updated)
+        return saved.public()
+
+    @app.post("/api/knowledge/brochures")
+    async def upload_brochure(file: UploadFile, request: Request) -> dict[str, Any]:
+        filename = Path(file.filename or "销售册").name
+        if not filename or filename in {".", ".."}:
+            raise HTTPException(status_code=400, detail="请选择要上传的销售册")
+        raw = await file.read(8 * 1024 * 1024 + 1)
+        if len(raw) > 8 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="销售册不能超过 8MB")
+        try:
+            text = extract_brochure(filename, raw)
+        except BrochureError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        async with request.app.state.settings_lock:
+            current = await request.app.state.store.get_settings()
+            knowledge = current.knowledge.model_copy(deep=True)
+            if len(knowledge.brochures) >= 12:
+                raise HTTPException(status_code=400, detail="最多保留 12 份销售册，请先删除旧文件")
+            knowledge.brochures.append(
+                Brochure(
+                    id=uuid4().hex[:12],
+                    filename=filename[:180],
+                    text=text,
+                    uploaded_at=datetime.now().isoformat(timespec="seconds"),
+                )
+            )
+            current.knowledge = touch(knowledge)
+            saved = await request.app.state.store.save_settings(current)
+        return saved.public()
+
+    @app.delete("/api/knowledge/brochures/{brochure_id}")
+    async def delete_brochure(brochure_id: str, request: Request) -> dict[str, Any]:
+        async with request.app.state.settings_lock:
+            current = await request.app.state.store.get_settings()
+            knowledge = current.knowledge.model_copy(deep=True)
+            kept = [item for item in knowledge.brochures if item.id != brochure_id]
+            if len(kept) == len(knowledge.brochures):
+                raise HTTPException(status_code=404, detail="找不到这份销售册")
+            knowledge.brochures = kept
+            current.knowledge = touch(knowledge)
+            saved = await request.app.state.store.save_settings(current)
         return saved.public()
 
     @app.get("/api/telephony/providers")

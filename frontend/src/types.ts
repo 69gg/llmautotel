@@ -12,9 +12,16 @@ export const cloudRealtimeLabels = {
 } as const;
 export type CloudRealtimeProvider = keyof typeof cloudRealtimeLabels;
 export type VoicePipeline = 'local' | 'gpu' | 'seed_realtime' | CloudRealtimeProvider;
+export interface RealtimeModelSettings { model: string; voice: string }
+
+export const realtimeProviderLabels: Record<CloudRealtimeProvider, string> = cloudRealtimeLabels;
 
 export function isCloudRealtime(pipeline: VoicePipeline | undefined): pipeline is CloudRealtimeProvider {
   return pipeline !== undefined && Object.hasOwn(cloudRealtimeLabels, pipeline);
+}
+
+export function isRealtimePipeline(value: Settings['voice']['pipeline']): value is CloudRealtimeProvider {
+  return isCloudRealtime(value);
 }
 export interface ConversationConfig { product_info: string; instructions: string; opening: string }
 export interface TelephonyProviderSettings {
@@ -58,7 +65,7 @@ export interface StoreInfo {
   location_note: string;
 }
 
-export interface OfferInfo {
+export interface KnowledgeOffer {
   name: string;
   models: string[];
   amount: string;
@@ -68,15 +75,17 @@ export interface OfferInfo {
   source?: string;
   updated_at?: string;
 }
+export type OfferInfo = KnowledgeOffer;
 
-export interface ModelInfo {
+export interface KnowledgeModel {
   name: string;
   trims: string[];
   guide_price: string;
   store_price: string;
   stock: string;
-  offers?: OfferInfo[];
+  offers?: KnowledgeOffer[];
 }
+export type ModelInfo = KnowledgeModel;
 
 export interface FinancePolicy {
   name: string;
@@ -92,11 +101,50 @@ export interface FinancePolicy {
   updated_at?: string;
 }
 
+export interface Brochure {
+  id: string;
+  filename: string;
+  text: string;
+  uploaded_at: string;
+}
+
 export interface KnowledgeSettings {
   store: StoreInfo;
-  models: ModelInfo[];
-  promotions: OfferInfo[];
+  models: KnowledgeModel[];
+  promotions: KnowledgeOffer[];
   finance: FinancePolicy[];
+  brochures?: Brochure[];
+  updated_at?: string;
+}
+
+export type SopNodeKind = 'start' | 'speak' | 'branch' | 'end';
+
+export interface SopPort {
+  id: string;
+  label: string;
+}
+
+export interface SopNode {
+  id: string;
+  kind: SopNodeKind;
+  x: number;
+  y: number;
+  title: string;
+  script: string;
+  field: string;
+  outputs: SopPort[];
+}
+
+export interface SopEdge {
+  id: string;
+  source: string;
+  source_port: string;
+  target: string;
+}
+
+export interface SopWorkbench {
+  nodes: SopNode[];
+  edges: SopEdge[];
 }
 
 export interface OutboundSettings {
@@ -122,26 +170,67 @@ export interface OutboundContact {
   updated_at: string;
 }
 
+export const outboundStatusLabels: Record<string, string> = {
+  dialing: '拨打中',
+  connected: '已接通',
+  not_connected: '未接通',
+  busy: '忙线',
+  rejected: '拒接',
+  invalid: '号码无效',
+  no_answer: '无人接听',
+  unknown: '未知',
+};
+
+export interface ProfileFieldOutput {
+  value: string | null;
+  source: string;
+  confirmed: boolean;
+  updated_at: string;
+}
+
 export type LeadLevel = 'unconfirmed' | 'potential' | 'high' | 'very_high' | 'invalid';
 
 export interface CustomerProfile {
   lead_level: LeadLevel;
-  call_status?: string;
-  purchase_plan?: string;
-  budget?: string;
-  intended_model?: string;
-  intended_trim?: string;
-  trade_in?: string;
-  trade_in_model?: string;
-  payment_method?: string;
-  customer_region?: string;
-  wechat_intent?: string;
+  call_status?: string | null;
+  purchase_plan?: string | null;
+  budget?: string | null;
+  intended_model?: string | null;
+  intended_trim?: string | null;
+  trade_in?: string | null;
+  trade_in_model?: string | null;
+  payment_method?: string | null;
+  customer_region?: string | null;
+  wechat_intent?: string | null;
+  customer_sentiment?: string;
   conversation_summary?: string;
   follow_up_action?: string;
   needs_human?: boolean;
   do_not_call?: boolean;
-  [field: string]: string | boolean | undefined;
+  field_meta?: Record<string, ProfileFieldOutput>;
 }
+export type CustomerProfileOutput = CustomerProfile;
+
+export const leadLabels: Record<LeadLevel, string> = {
+  unconfirmed: '待确认',
+  potential: '潜在客户',
+  high: '高意向',
+  very_high: '超高意向',
+  invalid: '无效线索',
+};
+
+export const profileFieldLabels: Record<string, string> = {
+  call_status: '通话状态',
+  purchase_plan: '购车计划',
+  budget: '预算',
+  intended_model: '意向车型',
+  intended_trim: '意向配置',
+  trade_in: '旧车置换',
+  payment_method: '付款方式',
+  customer_region: '所在区域',
+  wechat_intent: '微信意向',
+  trade_in_model: '旧车车型',
+};
 
 export interface TokenUsage {
   prompt_tokens: number;
@@ -202,7 +291,7 @@ export interface Settings {
   voice: {
     pipeline?: VoicePipeline;
     seed_realtime_voice?: string;
-    realtime?: Partial<Record<CloudRealtimeProvider, { model: string; voice: string }>>;
+    realtime?: Partial<Record<CloudRealtimeProvider, RealtimeModelSettings>>;
     playback_speed?: number;
     ambient_noise_enabled?: boolean;
     ambient_noise_level?: number;
@@ -214,8 +303,9 @@ export interface Settings {
     response_target_ms: number;
   };
   telephony: TelephonySettings;
-  knowledge?: KnowledgeSettings;
-  outbound?: OutboundSettings;
+  knowledge: KnowledgeSettings;
+  outbound: OutboundSettings;
+  sop: SopWorkbench;
 }
 
 export type SettingsUpdate = Omit<Settings, ProviderName> & {
@@ -295,6 +385,8 @@ export const defaultKnowledge: KnowledgeSettings = {
   models: [],
   promotions: [],
   finance: [],
+  brochures: [],
+  updated_at: '',
 };
 
 export const defaultOutbound: OutboundSettings = {
@@ -315,6 +407,8 @@ export function settingsUpdate(settings: Settings, secrets: SecretDrafts, phoneS
     const { api_key_set: _isSet, ...publicValue } = value;
     return { ...publicValue, ...(secret === null ? { api_key: null } : secret ? { api_key: secret } : {}) };
   };
+  const knowledge = settings.knowledge ?? defaultKnowledge;
+  const outbound = settings.outbound ?? defaultOutbound;
   return {
     conversation: settings.conversation,
     consultation: settings.consultation,
@@ -324,8 +418,9 @@ export function settingsUpdate(settings: Settings, secrets: SecretDrafts, phoneS
     tts: provider(settings.tts, secrets.tts),
     voice: settings.voice,
     telephony: telephonyUpdate(settings.telephony, phoneSecrets),
-    ...(settings.knowledge ? { knowledge: settings.knowledge } : {}),
-    ...(settings.outbound ? { outbound: settings.outbound } : {}),
+    knowledge: { ...knowledge, brochures: knowledge.brochures ?? [] },
+    outbound,
+    sop: settings.sop ?? { nodes: [], edges: [] },
   };
 }
 

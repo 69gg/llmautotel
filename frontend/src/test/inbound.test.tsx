@@ -70,7 +70,8 @@ describe('咨询配置和来电监控', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: '对话模式' }), 'sales');
     expect(screen.getByLabelText('销售目标')).toHaveValue(fixtureSettings.sales.goal);
     expect(screen.getByRole('textbox', { name: /^产品资料/ })).toHaveValue(fixtureSettings.sales.product_info);
-    await user.type(screen.getByLabelText(/话术要求/), '介绍产品价值。');
+    expect(screen.queryByLabelText(/话术要求/)).not.toBeInTheDocument();
+    expect(screen.getByText(/搭建工作台/)).toBeInTheDocument();
     await user.selectOptions(screen.getByRole('combobox', { name: '对话模式' }), 'consultation');
     expect(screen.getByLabelText(/咨询提示词/)).toHaveValue('回答时先说明操作入口。');
     expect(screen.getByLabelText(/固定欢迎语/)).toHaveValue('您好，欢迎咨询。');
@@ -79,7 +80,7 @@ describe('咨询配置和来电监控', () => {
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
     expect(save.mock.calls[0][0]).toMatchObject({
       conversation: { mode: 'consultation' }, consultation: { instructions: '回答时先说明操作入口。', opening: '您好，欢迎咨询。' },
-      sales: { goal: fixtureSettings.sales.goal, instructions: '介绍产品价值。' },
+      sales: { goal: fixtureSettings.sales.goal, instructions: '' },
     });
   });
 

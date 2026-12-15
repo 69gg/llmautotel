@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationInfo, fi
 
 from llmautotel.knowledge import KnowledgeSettings
 from llmautotel.outbound import OutboundSettings
+from llmautotel.sop import SopWorkbench, dealer_sop_graph
 from llmautotel.telephony.settings import TelephonySettings
 
 
@@ -148,6 +149,7 @@ class AppSettings(StrictModel):
     telephony: TelephonySettings = Field(default_factory=TelephonySettings)
     knowledge: KnowledgeSettings = Field(default_factory=KnowledgeSettings)
     outbound: OutboundSettings = Field(default_factory=OutboundSettings)
+    sop: SopWorkbench = Field(default_factory=dealer_sop_graph)
 
     @property
     def active_conversation(self) -> SalesSettings | ConsultationSettings:

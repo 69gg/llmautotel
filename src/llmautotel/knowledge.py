@@ -87,11 +87,21 @@ class FinancePolicy(KnowledgeModel):
         return True
 
 
+class Brochure(KnowledgeModel):
+    """上传的产品销售册。只保留提取出的文字，不保存原文件。"""
+
+    id: str = Field(default="", max_length=40)
+    filename: str = Field(default="", max_length=180)
+    text: str = Field(default="", max_length=100_000)
+    uploaded_at: str = Field(default="", max_length=40)
+
+
 class KnowledgeSettings(KnowledgeModel):
     store: StoreInfo = Field(default_factory=StoreInfo)
     models: list[ModelInfo] = Field(default_factory=list)
     promotions: list[Offer] = Field(default_factory=list)
     finance: list[FinancePolicy] = Field(default_factory=list)
+    brochures: list[Brochure] = Field(default_factory=list, max_length=12)
     updated_at: str = ""
 
 
@@ -185,6 +195,19 @@ def format_knowledge(knowledge: KnowledgeSettings | None, *, today: date | None 
             if validity:
                 parts.append("有效期：" + " ".join(validity))
             lines.append("- " + "；".join(parts))
+
+    brochure_lines: list[str] = []
+    for brochure in knowledge.brochures:
+        text = " ".join(brochure.text.split())
+        if not text:
+            continue
+        clipped = text[:4000]
+        if len(text) > 4000:
+            clipped += "…（销售册较长，只引用以上摘录）"
+        brochure_lines.append(f"- {brochure.filename or '销售册'}：{clipped}")
+    if brochure_lines:
+        lines.append("【产品销售册】")
+        lines.extend(brochure_lines[:6])
 
     if not lines:
         return "（知识库为空；不得编造门店、车型、价格、优惠和金融政策。）"

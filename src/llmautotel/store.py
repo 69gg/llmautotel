@@ -63,6 +63,11 @@ class Store:
                 body.setdefault(
                     "consultation", {"product_info": body.get("sales", {}).get("product_info", "")}
                 )
+            sop = body.get("sop")
+            if not isinstance(sop, dict) or not sop.get("nodes"):
+                from llmautotel.sop import dealer_sop_graph
+
+                body["sop"] = dealer_sop_graph().model_dump(mode="json")
             return AppSettings.model_validate(body)
 
         return await asyncio.to_thread(read)
@@ -81,6 +86,8 @@ class Store:
             settings.knowledge = current.knowledge.model_copy(deep=True)
         if "outbound" not in settings.model_fields_set:
             settings.outbound = current.outbound.model_copy(deep=True)
+        if "sop" not in settings.model_fields_set:
+            settings.sop = current.sop.model_copy(deep=True)
         for stage in ("asr", "llm", "tts"):
             incoming = getattr(settings, stage)
             if "api_key" not in incoming.model_fields_set:

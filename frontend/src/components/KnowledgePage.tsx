@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
-import { defaultKnowledge, defaultOutbound, settingsUpdate, type FinancePolicy, type KnowledgeSettings, type ModelInfo, type OfferInfo, type OutboundContact, type OutboundSettings, type Settings, type StoreInfo } from '../types';
+import { defaultKnowledge, defaultOutbound, outboundStatusLabels, settingsUpdate, type FinancePolicy, type KnowledgeModel, type KnowledgeOffer, type KnowledgeSettings, type OutboundContact, type OutboundSettings, type Settings, type StoreInfo } from '../types';
 import { Icon } from './Icon';
 
 const WEEKDAYS = [
@@ -12,16 +12,6 @@ const WEEKDAYS = [
   { day: 6, label: '周六' },
   { day: 7, label: '周日' },
 ];
-const OUTCOME_LABELS: Record<string, string> = {
-  dialing: '拨打中',
-  connected: '已接通',
-  not_connected: '未接通',
-  busy: '忙线',
-  rejected: '拒接',
-  invalid: '号码无效',
-  no_answer: '无人接听',
-  unknown: '未知',
-};
 const splitList = (value: string) => value.split(/[,，、\s]+/).filter(Boolean);
 
 export function KnowledgePage({ settings, onSave }: { settings: Settings; onSave: (value: Settings) => void }) {
@@ -71,7 +61,7 @@ export function KnowledgePage({ settings, onSave }: { settings: Settings; onSave
     markDirty();
   }
 
-  function updateModel(index: number, patch: Partial<ModelInfo>) {
+  function updateModel(index: number, patch: Partial<KnowledgeModel>) {
     setDraft(current => {
       const k = current.knowledge ?? defaultKnowledge;
       return { ...current, knowledge: { ...k, models: k.models.map((item, i) => i === index ? { ...item, ...patch } : item) } };
@@ -82,7 +72,7 @@ export function KnowledgePage({ settings, onSave }: { settings: Settings; onSave
   function addModel() {
     setDraft(current => {
       const k = current.knowledge ?? defaultKnowledge;
-      return { ...current, knowledge: { ...k, models: [...k.models, { name: '', trims: [], guide_price: '', store_price: '', stock: '' }] } };
+      return { ...current, knowledge: { ...k, models: [...k.models, { name: '', trims: [], guide_price: '', store_price: '', stock: '', offers: [] }] } };
     });
     markDirty();
   }
@@ -95,7 +85,7 @@ export function KnowledgePage({ settings, onSave }: { settings: Settings; onSave
     markDirty();
   }
 
-  function updatePromotion(index: number, patch: Partial<OfferInfo>) {
+  function updatePromotion(index: number, patch: Partial<KnowledgeOffer>) {
     setDraft(current => {
       const k = current.knowledge ?? defaultKnowledge;
       return { ...current, knowledge: { ...k, promotions: k.promotions.map((item, i) => i === index ? { ...item, ...patch } : item) } };
@@ -106,7 +96,7 @@ export function KnowledgePage({ settings, onSave }: { settings: Settings; onSave
   function addPromotion() {
     setDraft(current => {
       const k = current.knowledge ?? defaultKnowledge;
-      return { ...current, knowledge: { ...k, promotions: [...k.promotions, { name: '', models: [], amount: '', conditions: '', valid_from: '', valid_to: '' }] } };
+      return { ...current, knowledge: { ...k, promotions: [...k.promotions, { name: '', models: [], amount: '', conditions: '', valid_from: '', valid_to: '', source: '', updated_at: '' }] } };
     });
     markDirty();
   }
@@ -130,7 +120,7 @@ export function KnowledgePage({ settings, onSave }: { settings: Settings; onSave
   function addFinance() {
     setDraft(current => {
       const k = current.knowledge ?? defaultKnowledge;
-      return { ...current, knowledge: { ...k, finance: [...k.finance, { name: '', models: [], interest_free_months: null, down_payment: '', terms: '', fee: '', conditions: '', valid_from: '', valid_to: '' }] } };
+      return { ...current, knowledge: { ...k, finance: [...k.finance, { name: '', models: [], interest_free_months: null, down_payment: '', terms: '', fee: '', conditions: '', valid_from: '', valid_to: '', source: '', updated_at: '' }] } };
     });
     markDirty();
   }
@@ -198,7 +188,7 @@ export function KnowledgePage({ settings, onSave }: { settings: Settings; onSave
   }
 
   return <form className="settings-form" onSubmit={save}>
-    <div className="page-heading"><div><p className="eyebrow">业务配置</p><h1>知识库与外呼策略</h1><p className="subtle">门店、车型、优惠、金融政策与外呼规则；AI 只引用这里的事实，过期政策不会介绍。</p></div><button className="button primary save-top" type="submit" disabled={saving}><Icon name={dirty ? 'arrow' : 'check'} size={17} />{saving ? '保存中…' : '保存配置'}</button></div>
+    <div className="page-heading"><div><p className="eyebrow">业务配置</p><h1>知识库与外呼策略</h1><p className="subtle">门店、车型、优惠、金融政策与外呼规则；AI 只引用这里的事实，过期政策不会介绍。产品销售册在搭建工作台上传。</p></div><button className="button primary save-top" type="submit" disabled={saving}><Icon name={dirty ? 'arrow' : 'check'} size={17} />{saving ? '保存中…' : '保存配置'}</button></div>
 
     <section className="config-section" aria-labelledby="store-heading">
       <div className="section-heading"><span className="section-index">01</span><div><h2 id="store-heading">门店信息</h2><p>介绍身份、地址与到店导航时使用。</p></div></div>
@@ -355,7 +345,7 @@ export function KnowledgePage({ settings, onSave }: { settings: Settings; onSave
                   <tr key={contact.number}>
                     <td>{contact.number}</td>
                     <td>{contact.attempts}</td>
-                    <td>{OUTCOME_LABELS[contact.last_status] ?? (contact.last_status || '—')}</td>
+                    <td>{outboundStatusLabels[contact.last_status] ?? (contact.last_status || '—')}</td>
                     <td>{contact.do_not_call ? '是' : '否'}</td>
                     <td><button type="button" className="text-button" aria-label={`${contact.do_not_call ? '移出禁呼' : '加入禁呼'} ${contact.number}`} onClick={() => void toggleDoNotCall(contact)}>{contact.do_not_call ? '移出禁呼' : '加入禁呼'}</button></td>
                   </tr>

@@ -29,7 +29,7 @@ export function CallPage({ settings, voice, controller, onConfigure }: { setting
   useEffect(() => { transcriptEnd.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); }, [voice.transcript]);
 
   return <div className="call-page">
-    <div className="page-heading"><div><p className="eyebrow">语音通话</p><h1>开始一次对话</h1><p className="subtle">AI 会先开口。你说话时，它会停下来倾听。</p></div><button className="button secondary" onClick={onConfigure}><Icon name="settings" size={16} />对话配置</button></div>
+    <div className="page-heading"><div><p className="eyebrow">语音通话</p><h1>开始一次对话</h1><p className="subtle">AI 会先开口。你说话时，它会停下来倾听。</p></div><button className="button secondary" onClick={onConfigure}><Icon name="settings" size={16} />对话模式</button></div>
     <div className="call-layout"><section className="call-surface" aria-label="通话控制">
       <div className="call-meta"><span className="call-mode"><span className={`status-dot ${voice.error ? 'offline' : ''}`} />{running ? '语音会话' : '本机语音'}</span><time className="call-time">{voice.call ? duration(voice.call.started_at, voice.call.ended_at, now) : '00:00'}</time></div>
       <div className={`voice-orb ${connected ? 'connected' : ''} ${voice.state === 'speaking' ? 'speaking' : ''}`} style={{ '--voice-level': Math.max(0, Math.min(1, level)) } as CSSProperties}><div className="orb-halo" /><div className="orb-core"><span /><span /><span /><span /><span /></div></div>

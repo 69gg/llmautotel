@@ -5,6 +5,7 @@ description = "可配置目标的本机语音销售助手"
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "fastapi>=0.115,<1",
+  "python-multipart>=0.0.9,<1",
   "uvicorn>=0.30,<1",
   "pipecat-ai[webrtc]==1.12.0",
   "httpx>=0.28,<1",

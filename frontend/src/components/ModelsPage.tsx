@@ -1,48 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
+import { SEED_VOICE_CATALOG } from '../seedVoices';
 import { settingsUpdate, type Settings } from '../types';
 import { Icon } from './Icon';
 
-const SEED_VOICES = [
-  { id: 'zh_female_vv_jupiter_bigtts', name: 'Vivi（默认）', group: '女声' },
-  { id: 'zh_female_vv_uranus_bigtts', name: 'Vivi 2.0', group: '女声' },
-  { id: 'zh_female_xiaohe_uranus_bigtts', name: '小何', group: '女声' },
-  { id: 'zh_female_kefunvsheng_uranus_bigtts', name: '客服·暖阳女声', group: '女声' },
-  { id: 'zh_female_tianmeitaozi_uranus_bigtts', name: '甜美桃子', group: '女声' },
-  { id: 'zh_female_qingxinnvsheng_uranus_bigtts', name: '清新女声', group: '女声' },
-  { id: 'zh_female_sophie_uranus_bigtts', name: '魅力苏菲', group: '女声' },
-  { id: 'zh_female_linjianvhai_uranus_bigtts', name: '邻家女孩', group: '女声' },
-  { id: 'zh_female_wenroushunv_uranus_bigtts', name: '温柔淑女', group: '女声' },
-  { id: 'zh_female_shuangkuaisisi_uranus_bigtts', name: '爽快思思', group: '女声' },
-  { id: 'zh_female_popo_uranus_bigtts', name: '婆婆', group: '女声' },
-  { id: 'zh_female_gaolengyujie_uranus_bigtts', name: '高冷御姐', group: '女声' },
-  { id: 'zh_female_wenjingmaomao_uranus_bigtts', name: '文静毛毛', group: '女声' },
-  { id: 'zh_female_tianmeixiaoyuan_uranus_bigtts', name: '甜美小源', group: '女声' },
-  { id: 'zh_female_tiexinnvsheng_uranus_bigtts', name: '贴心女声', group: '女声' },
-  { id: 'zh_female_kailangjiejie_uranus_bigtts', name: '开朗姐姐', group: '女声' },
-  { id: 'zh_female_qinqienv_uranus_bigtts', name: '亲切女声', group: '女声' },
-  { id: 'zh_female_jitangmei_uranus_bigtts', name: '鸡汤妹妹', group: '女声' },
-  { id: 'zh_female_zhixingnv_uranus_bigtts', name: '知性女声', group: '女声' },
-  { id: 'zh_female_tvbnv_uranus_bigtts', name: 'TVB 女声', group: '女声' },
-  { id: 'zh_female_qiaopinv_uranus_bigtts', name: '俏皮女声', group: '女声' },
-  { id: 'zh_male_liufei_uranus_bigtts', name: '刘飞', group: '男声' },
-  { id: 'zh_male_taocheng_uranus_bigtts', name: '小天', group: '男声' },
-  { id: 'zh_male_yangguangqingnian_uranus_bigtts', name: '阳光青年', group: '男声' },
-  { id: 'zh_male_cixingjieshuonan_uranus_bigtts', name: '磁性解说男声', group: '男声' },
-  { id: 'zh_male_m191_uranus_bigtts', name: '云舟', group: '男声' },
-  { id: 'zh_male_qingshuangnanda_uranus_bigtts', name: '清爽男大', group: '男声' },
-  { id: 'zh_male_yuanboxiaoshu_uranus_bigtts', name: '渊博小叔', group: '男声' },
-  { id: 'zh_male_wennuanahu_uranus_bigtts', name: '温暖阿虎', group: '男声' },
-  { id: 'zh_male_ruyaqingnian_uranus_bigtts', name: '儒雅青年', group: '男声' },
-  { id: 'zh_male_shenyeboke_uranus_bigtts', name: '深夜播客', group: '男声' },
-  { id: 'zh_male_dongfanghaoran_uranus_bigtts', name: '东方浩然', group: '男声' },
-  { id: 'zh_male_yizhipiannan_uranus_bigtts', name: '译制片男', group: '男声' },
-  { id: 'zh_male_ruyayichen_uranus_bigtts', name: '儒雅逸辰', group: '男声' },
-  { id: 'zh_male_jieshuoxiaoming_uranus_bigtts', name: '解说小明', group: '男声' },
-  { id: 'zh_male_kuailexiaodong_uranus_bigtts', name: '快乐小东', group: '男声' },
-  { id: 'zh_male_beijingxiaoye_emo_v2_mars_bigtts', name: '北京小爷（1.0 情感）', group: '男声' },
-  { id: 'S_9607U0Zl2', name: '当前复刻音色', group: '复刻音色' },
-];
 const DEFAULT_VOICE = 'zh_female_vv_jupiter_bigtts';
 const CUSTOM_OPTION = '__custom__';
 
@@ -52,9 +13,10 @@ export function ModelsPage({ settings, onSave }: { settings: Settings; onSave: (
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [dirty, setDirty] = useState(false);
-  const voice = draft.voice.seed_realtime_voice ?? DEFAULT_VOICE;
-  const known = SEED_VOICES.some(item => item.id === voice);
-  const [customVoice, setCustomVoice] = useState(!known);
+  const savedVoice = draft.voice.seed_realtime_voice ?? '';
+  const voice = savedVoice || DEFAULT_VOICE;
+  const known = SEED_VOICE_CATALOG.some(item => item.id === voice);
+  const [customVoice, setCustomVoice] = useState(savedVoice !== '' && !SEED_VOICE_CATALOG.some(item => item.id === savedVoice));
 
   function updateVoice(key: keyof Settings['voice'], value: string | number | boolean) {
     setDraft(current => ({ ...current, voice: { ...current.voice, [key]: value } }));
@@ -115,14 +77,14 @@ export function ModelsPage({ settings, onSave }: { settings: Settings; onSave: (
             {customVoice && <option value={CUSTOM_OPTION}>{known ? '自定义音色 ID…' : `${voice}（自定义）`}</option>}
             {(['女声', '男声', '复刻音色'] as const).map(group => (
               <optgroup label={group} key={group}>
-                {SEED_VOICES.filter(item => item.group === group).map(item => (
+                {SEED_VOICE_CATALOG.filter(item => item.group === group).map(item => (
                   <option value={item.id} key={item.id}>{item.name} · {item.id}</option>
                 ))}
               </optgroup>
             ))}
             {!customVoice && <option value={CUSTOM_OPTION}>自定义音色 ID…</option>}
           </select>
-          {customVoice && <input aria-label="自定义音色 ID" value={voice} onChange={event => updateVoice('seed_realtime_voice', event.target.value)} placeholder="粘贴火山音色 ID，例如 S_xxxx" />}
+          {customVoice && <input aria-label="自定义音色 ID" value={savedVoice} onChange={event => updateVoice('seed_realtime_voice', event.target.value)} placeholder="粘贴火山音色 ID，例如 S_xxxx" />}
           <small>目录音色均已用当前账号实测可用；换音色保存后下一通生效。完整目录见 docs/seed-voices.md。</small>
         </label>
       </div>

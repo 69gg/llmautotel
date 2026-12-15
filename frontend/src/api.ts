@@ -1,4 +1,4 @@
-import type { AccountInfo, CallRecord, CallSummary, CustomerProfile, EndReason, InboundProviderStatus, OutboundContact, Settings, SettingsUpdate, StartCallResult, TelephonyProvider, TelephonyProviderName, UsageSummary } from './types';
+import type { AccountInfo, CallRecord, CallSummary, CustomerProfileOutput, EndReason, InboundProviderStatus, KnowledgeSettings, OutboundContact, Settings, SettingsUpdate, SopWorkbench, StartCallResult, TelephonyProvider, TelephonyProviderName, UsageSummary } from './types';
 
 export class ApiError extends Error {
   constructor(message: string, public readonly status: number) {
@@ -51,7 +51,7 @@ export const api = {
   }),
   calls: (signal?: AbortSignal) => request<CallSummary[]>('/api/calls', { signal }),
   call: (id: string, signal?: AbortSignal) => request<CallRecord>(`/api/calls/${encodeURIComponent(id)}`, { signal }),
-  profile: (id: string, signal?: AbortSignal) => request<CustomerProfile>(`/api/calls/${encodeURIComponent(id)}/profile`, { signal }),
+  profile: (id: string, signal?: AbortSignal) => request<CustomerProfileOutput>(`/api/calls/${encodeURIComponent(id)}/profile`, { signal }),
   outboundContacts: (signal?: AbortSignal) => request<OutboundContact[]>('/api/outbound/contacts', { signal }),
   setDoNotCall: (number: string, enabled: boolean, reason = '') => request<{ number: string; do_not_call: boolean }>(`/api/outbound/contacts/${encodeURIComponent(number)}/do-not-call`, {
     method: 'POST',
@@ -59,4 +59,20 @@ export const api = {
     body: JSON.stringify({ enabled, reason }),
   }),
   deleteCall: (id: string) => request<void>(`/api/calls/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  previewSop: (sop: SopWorkbench) => request<{ instructions: string; opening: string }>('/api/sop/preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(sop),
+  }),
+  publishSop: (body: { sop: SopWorkbench; knowledge: KnowledgeSettings; goal: string; product_info: string }) => request<Settings>('/api/sop/publish', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }),
+  uploadBrochure: (file: File) => {
+    const body = new FormData();
+    body.append('file', file);
+    return request<Settings>('/api/knowledge/brochures', { method: 'POST', body });
+  },
+  deleteBrochure: (id: string) => request<Settings>(`/api/knowledge/brochures/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
