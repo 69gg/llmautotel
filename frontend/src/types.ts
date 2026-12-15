@@ -3,6 +3,67 @@ export type AudioProtocol = 'openai' | 'mimo' | 'deepseek';
 export type ThinkingMode = 'enabled' | 'disabled';
 export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'max';
 export type TelephonyProviderName = 'asterisk' | 'freeswitch' | 'aliyun' | 'tencent';
+export type WeComReplyPolicy = 'whitelist' | 'all';
+export interface WeComSettings {
+  enabled: boolean;
+  gateway_url: string;
+  api_token_set?: boolean;
+  timeout_seconds: number;
+  auto_reply: boolean;
+  reply_policy: WeComReplyPolicy;
+  allowed_conversations: string[];
+  blocked_conversations: string[];
+  allow_groups: boolean;
+  reply_on_mention_only: boolean;
+  debounce_seconds: number;
+  max_context_messages: number;
+  auto_approve_friend_requests: boolean;
+  welcome_message: string;
+  custom_instructions: string;
+}
+export interface WeComStatus {
+  enabled: boolean;
+  auto_reply: boolean;
+  reply_policy: WeComReplyPolicy;
+  state: 'disabled' | 'incomplete' | 'connecting' | 'connected' | 'error';
+  gateway_reachable: boolean;
+  gateway_error: string | null;
+  last_error: string | null;
+  last_event_id: number;
+  login_info: {
+    login_state?: string;
+    self_id?: string | null;
+    nickname?: string | null;
+    corp_name?: string | null;
+    verified?: boolean;
+    safety_paused?: boolean;
+    observed_at?: string | null;
+  } | null;
+  capabilities: {
+    outbound_enabled?: boolean;
+    clipboard_ready?: boolean;
+    readonly_ready?: boolean;
+    console_backend?: string;
+  } | null;
+  active_conversations: {
+    conversation: string;
+    conversation_id: string | null;
+    record_id: string;
+    message_count: number;
+    stage: string;
+    lead_level: LeadLevel;
+    do_not_call: boolean;
+  }[];
+  stats: { received: number; replied: number; skipped: number; errors: number };
+}
+export interface WeComSimulateResult {
+  conversation: string;
+  reply: string;
+  stage: string;
+  profile: CustomerProfileOutput;
+  usage: TokenUsage | null;
+  message_count: number;
+}
 export type ConversationMode = 'consultation' | 'sales';
 export const cloudRealtimeLabels = {
   qwen_realtime: '阿里云 Qwen Realtime',
@@ -267,7 +328,7 @@ export interface UsageCallItem {
   started_at: string;
   ended_at: string | null;
   status: string;
-  channel: 'browser' | 'telephone';
+  channel: 'browser' | 'telephone' | 'wecom';
   pipeline: string;
   billing_mode?: 'tokens' | 'duration';
   duration_seconds: number;
@@ -303,15 +364,17 @@ export interface Settings {
     response_target_ms: number;
   };
   telephony: TelephonySettings;
+  wecom?: WeComSettings;
   knowledge: KnowledgeSettings;
   outbound: OutboundSettings;
   sop: SopWorkbench;
 }
 
-export type SettingsUpdate = Omit<Settings, ProviderName> & {
+export type SettingsUpdate = Omit<Settings, ProviderName | 'wecom'> & {
   asr: Omit<Settings['asr'], 'api_key_set'> & { api_key?: string | null };
   llm: Omit<Settings['llm'], 'api_key_set'> & { api_key?: string | null };
   tts: Omit<Settings['tts'], 'api_key_set'> & { api_key?: string | null };
+  wecom?: Omit<WeComSettings, 'api_token_set'> & { api_token?: string | null };
 };
 
 export type SecretDrafts = Record<ProviderName, string | null>;
@@ -343,8 +406,8 @@ export interface CallRecord {
   settings: Settings;
   transcript: TranscriptEntry[];
   latencies?: TurnLatency[];
-  channel?: 'browser' | 'telephone';
-  provider?: TelephonyProviderName | null;
+  channel?: 'browser' | 'telephone' | 'wecom';
+  provider?: TelephonyProviderName | 'wecomplease' | null;
   destination?: string | null;
   direction?: 'inbound' | 'outbound' | null;
   caller?: string | null;
@@ -402,13 +465,37 @@ export const defaultOutbound: OutboundSettings = {
   retry_on_invalid: false,
 };
 
-export function settingsUpdate(settings: Settings, secrets: SecretDrafts, phoneSecrets: TelephonySecretDrafts = {}): SettingsUpdate {
+export const defaultWeCom: WeComSettings = {
+  enabled: false,
+  gateway_url: 'http://127.0.0.1:8091',
+  api_token_set: false,
+  timeout_seconds: 15,
+  auto_reply: true,
+  reply_policy: 'whitelist',
+  allowed_conversations: [],
+  blocked_conversations: [],
+  allow_groups: false,
+  reply_on_mention_only: true,
+  debounce_seconds: 2,
+  max_context_messages: 20,
+  auto_approve_friend_requests: false,
+  welcome_message: '',
+  custom_instructions: '',
+};
+
+export function settingsUpdate(
+  settings: Settings,
+  secrets: SecretDrafts,
+  phoneSecrets: TelephonySecretDrafts = {},
+  wecomToken: string | null = '',
+): SettingsUpdate {
   const provider = <T extends ProviderSettings>(value: T, secret: string | null) => {
     const { api_key_set: _isSet, ...publicValue } = value;
     return { ...publicValue, ...(secret === null ? { api_key: null } : secret ? { api_key: secret } : {}) };
   };
   const knowledge = settings.knowledge ?? defaultKnowledge;
   const outbound = settings.outbound ?? defaultOutbound;
+  const { api_token_set: _wecomTokenSet, ...wecomPublic } = settings.wecom ?? defaultWeCom;
   return {
     conversation: settings.conversation,
     consultation: settings.consultation,
@@ -418,6 +505,10 @@ export function settingsUpdate(settings: Settings, secrets: SecretDrafts, phoneS
     tts: provider(settings.tts, secrets.tts),
     voice: settings.voice,
     telephony: telephonyUpdate(settings.telephony, phoneSecrets),
+    wecom: {
+      ...wecomPublic,
+      ...(wecomToken === null ? { api_token: null } : wecomToken ? { api_token: wecomToken } : {}),
+    },
     knowledge: { ...knowledge, brochures: knowledge.brochures ?? [] },
     outbound,
     sop: settings.sop ?? { nodes: [], edges: [] },
@@ -438,8 +529,9 @@ export const phoneProviderLabels: Record<TelephonyProviderName, string> = {
 };
 
 export function callSource(call: Pick<CallRecord, 'channel' | 'provider' | 'destination' | 'direction' | 'caller'>): string {
+  if (call.channel === 'wecom') return ['企业微信', call.caller ?? ''].filter(Boolean).join(' · ');
   if (call.channel !== 'telephone') return '浏览器语音';
-  return [call.direction === 'inbound' ? '电话来电' : '电话外呼', call.provider ? phoneProviderLabels[call.provider] ?? call.provider : '', call.direction === 'inbound' ? call.caller ?? '' : call.destination ?? ''].filter(Boolean).join(' · ');
+  return [call.direction === 'inbound' ? '电话来电' : '电话外呼', call.provider ? phoneProviderLabels[call.provider as TelephonyProviderName] ?? call.provider : '', call.direction === 'inbound' ? call.caller ?? '' : call.destination ?? ''].filter(Boolean).join(' · ');
 }
 
 export function conversationMode(settings: Settings): ConversationMode {

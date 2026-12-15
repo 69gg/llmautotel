@@ -10,6 +10,7 @@ from llmautotel.knowledge import KnowledgeSettings
 from llmautotel.outbound import OutboundSettings
 from llmautotel.sop import SopWorkbench, dealer_sop_graph
 from llmautotel.telephony.settings import TelephonySettings
+from llmautotel.wecom.settings import WeComSettings
 
 
 class StrictModel(BaseModel):
@@ -147,6 +148,7 @@ class AppSettings(StrictModel):
     tts: TTSSettings = Field(default_factory=TTSSettings)
     voice: VoiceSettings = Field(default_factory=VoiceSettings)
     telephony: TelephonySettings = Field(default_factory=TelephonySettings)
+    wecom: WeComSettings = Field(default_factory=WeComSettings)
     knowledge: KnowledgeSettings = Field(default_factory=KnowledgeSettings)
     outbound: OutboundSettings = Field(default_factory=OutboundSettings)
     sop: SopWorkbench = Field(default_factory=dealer_sop_graph)
@@ -157,7 +159,13 @@ class AppSettings(StrictModel):
 
     def public(self) -> dict[str, Any]:
         result = self.model_dump(
-            mode="json", exclude={"asr": {"api_key"}, "llm": {"api_key"}, "tts": {"api_key"}}
+            mode="json",
+            exclude={
+                "asr": {"api_key"},
+                "llm": {"api_key"},
+                "tts": {"api_key"},
+                "wecom": {"api_token"},
+            },
         )
         for stage in ("asr", "llm", "tts"):
             provider = getattr(self, stage)
@@ -165,6 +173,7 @@ class AppSettings(StrictModel):
                 provider.api_key and provider.api_key.get_secret_value()
             )
         result["telephony"] = self.telephony.public()
+        result["wecom"] = self.wecom.public()
         return result
 
     def private(self) -> dict[str, Any]:
@@ -175,6 +184,7 @@ class AppSettings(StrictModel):
                 provider.api_key.get_secret_value() if provider.api_key else None
             )
         result["telephony"] = self.telephony.private()
+        result["wecom"] = self.wecom.private()
         return result
 
     def missing_conversation_fields(self) -> list[str]:
@@ -270,10 +280,10 @@ class CallRecord(StrictModel):
     transcript: list[TranscriptEntry] = Field(default_factory=list)
     latencies: list[TurnLatency] = Field(default_factory=list)
     usage: TokenUsage = Field(default_factory=TokenUsage)
-    channel: Literal["browser", "telephone"] = "browser"
+    channel: Literal["browser", "telephone", "wecom"] = "browser"
     direction: Literal["inbound", "outbound"] | None = None
     caller: str | None = None
-    provider: Literal["asterisk", "freeswitch", "aliyun", "tencent"] | None = None
+    provider: Literal["asterisk", "freeswitch", "aliyun", "tencent", "wecomplease"] | None = None
     destination: str | None = None
     remote_id: str | None = None
     state: str = "connecting"

@@ -82,6 +82,10 @@ class Store:
             settings.telephony = current.telephony.model_copy(deep=True)
         else:
             settings.telephony.preserve_secrets(current.telephony)
+        if "wecom" not in settings.model_fields_set:
+            settings.wecom = current.wecom.model_copy(deep=True)
+        else:
+            settings.wecom.preserve_secrets(current.wecom)
         if "knowledge" not in settings.model_fields_set:
             settings.knowledge = current.knowledge.model_copy(deep=True)
         if "outbound" not in settings.model_fields_set:
@@ -463,7 +467,8 @@ class Store:
 
 def _call_billing_mode(record: CallRecord, pipeline: str) -> Literal["tokens", "duration"]:
     if (
-        record.usage.total_tokens > 0
+        record.channel == "wecom"
+        or record.usage.total_tokens > 0
         or record.usage.prompt_tokens > 0
         or record.usage.completion_tokens > 0
         or pipeline in {"local", "gpu"}

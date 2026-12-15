@@ -91,18 +91,21 @@ _QUESTION_HINTS = {
 
 
 class DialogueManager:
-    """一通电话的内部状态：阶段、档案、已问问题、微信邀请次数。"""
+    """单次会话的内部状态：阶段、档案、已问问题、微信邀请次数。支持电话与企业微信渠道。"""
 
-    def __init__(self, settings: AppSettings) -> None:
+    def __init__(self, settings: AppSettings, *, channel: str = "phone") -> None:
         self._settings = settings
+        self._channel = channel
         self._models = knowledge_models(settings.knowledge)
         self.profile = CustomerProfile()
         # 该管理器只在会话建立后创建，接通状态为真；未接通的外呼由外呼策略单独记录。
         self.profile.call_status.set("connected", source="system", confirmed=True)
+        if channel == "wecom":
+            self.profile.wechat_intent.set("accepted", source="system", confirmed=True)
         self.stage = CallStage.OPENING
         self.asked: set[str] = set()
-        self.answered: set[str] = set()
-        self.wechat_asked = False
+        self.answered: set[str] = {"wechat_intent"} if channel == "wecom" else set()
+        self.wechat_asked = channel == "wecom"
         self.wechat_declined = False
         self.human_requested = False
         self.do_not_call = False
@@ -184,6 +187,8 @@ class DialogueManager:
     def guidance(self) -> str:
         """生成下一轮的系统提示；只含内部状态与下一步建议。"""
         lines = [GUIDANCE_MARK]
+        if self._channel == "wecom":
+            lines.append("当前沟通渠道：企业微信文字聊天（客户已在企微内，禁止再邀约「加微信」，重点答疑与邀约到店/转顾问）")
         lines.append(f"当前阶段：{STAGE_LABELS[self.stage]}")
         confirmed = []
         for name, label in ELEMENT_LABELS.items():
@@ -208,10 +213,11 @@ class DialogueManager:
                 "已经问过但客户没有确认（不要机械重复，可换种问法或暂时跳过）："
                 + "、".join(asked_missing)
             )
-        if self.wechat_asked:
-            lines.append("微信邀请已经提出过：本通原则只主动邀请一次，不要反复要求。")
-        if self.wechat_declined:
-            lines.append("客户已明确拒绝加微信：不得再次要求，也不影响已有意向评级。")
+        if self._channel != "wecom":
+            if self.wechat_asked:
+                lines.append("微信邀请已经提出过：本通原则只主动邀请一次，不要反复要求。")
+            if self.wechat_declined:
+                lines.append("客户已明确拒绝加微信：不得再次要求，也不影响已有意向评级。")
         if self.stage == CallStage.DO_NOT_CALL:
             lines.append("客户要求停止联系：立即礼貌结束，不得挽回或继续营销。")
         elif self.stage == CallStage.HUMAN_HANDOFF:
@@ -219,7 +225,7 @@ class DialogueManager:
         elif self.profile.confirmed_value("purchase_plan") == "already_bought":
             lines.append("客户已经购车：不复购推进，礼貌结束并记录。")
         if self.notes:
-            lines.append("通话内备注：" + "；".join(self.notes))
+            lines.append("会话备注：" + "；".join(self.notes))
         return "\n".join(lines)
 
     def apply_guidance(self, context: LLMContext) -> None:

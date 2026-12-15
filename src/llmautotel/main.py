@@ -29,6 +29,9 @@ from llmautotel.store import Store
 from llmautotel.telephony.catalog import provider_catalog
 from llmautotel.telephony.service import IncomingService
 from llmautotel.telephony.settings import TelephonyProviderName
+from llmautotel.wecom.client import WeComGatewayError
+from llmautotel.wecom.llm import WeComLLMError
+from llmautotel.wecom.service import WeComService
 
 
 def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
@@ -46,9 +49,12 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
         )
         app.state.incoming = IncomingService(app.state.store, app.state.sessions)
         app.state.incoming.start()
+        app.state.wecom = WeComService(app.state.store)
+        app.state.wecom.start()
         try:
             yield
         finally:
+            await app.state.wecom.close()
             app.state.incoming.pause()
             await app.state.sessions.close()
             await app.state.incoming.close()
@@ -86,12 +92,15 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
     async def put_settings(settings: AppSettings, request: Request) -> dict[str, Any]:
         async with request.app.state.settings_lock:
             saved = await request.app.state.store.save_settings(settings)
+        await request.app.state.wecom.reconfigure()
         return saved.public()
 
     @app.post("/api/sop/preview")
-    async def preview_sop(graph: SopWorkbench) -> dict[str, str]:
+    async def preview_sop(
+        graph: SopWorkbench, channel: Literal["phone", "wecom"] = "phone"
+    ) -> dict[str, str]:
         try:
-            instructions, opening = compile_sop(graph)
+            instructions, opening = compile_sop(graph, channel=channel)
         except SopError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"instructions": instructions, "opening": opening}
@@ -157,6 +166,53 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
     @app.get("/api/telephony/inbound")
     async def incoming_status(request: Request) -> list[dict[str, Any]]:
         return await request.app.state.incoming.status()
+
+    @app.get("/api/wecom/status")
+    async def wecom_status(request: Request) -> dict[str, Any]:
+        return await request.app.state.wecom.status()
+
+    @app.get("/api/wecom/conversations")
+    async def wecom_conversations(request: Request) -> dict[str, Any]:
+        return await request.app.state.wecom.list_conversations()
+
+    @app.post("/api/wecom/refresh-login")
+    async def wecom_refresh_login(
+        request: Request, body: WeComRefreshRequest | None = None
+    ) -> dict[str, Any]:
+        try:
+            return await request.app.state.wecom.refresh_login(
+                inspect_self_profile=body.inspect_self_profile if body else False
+            )
+        except WeComGatewayError as exc:
+            raise HTTPException(exc.status_code or 503, str(exc)) from None
+
+    @app.post("/api/wecom/send")
+    async def wecom_send(body: WeComSendRequest, request: Request) -> dict[str, Any]:
+        try:
+            return await request.app.state.wecom.send_manual(
+                conversation=body.conversation,
+                conversation_id=body.conversation_id,
+                text=body.text,
+                dry_run=body.dry_run,
+            )
+        except WeComGatewayError as exc:
+            raise HTTPException(exc.status_code or 503, str(exc)) from None
+
+    @app.post("/api/wecom/simulate")
+    async def wecom_simulate(body: WeComSimulateRequest, request: Request) -> dict[str, Any]:
+        try:
+            return await request.app.state.wecom.simulate_reply(
+                conversation=body.conversation,
+                text=body.text,
+                reset=body.reset,
+            )
+        except WeComLLMError as exc:
+            raise HTTPException(502, str(exc)) from None
+
+    @app.post("/api/wecom/conversations/{conversation}/reset")
+    async def wecom_reset(conversation: str, request: Request) -> dict[str, Any]:
+        reset = await request.app.state.wecom.reset_conversation(conversation)
+        return {"conversation": conversation, "reset": reset}
 
     @app.post("/api/telephony/{provider}/inbound")
     async def incoming_cloud(
@@ -464,3 +520,20 @@ class CandidateRequest(BaseModel):
 class PatchRequest(BaseModel):
     pc_id: str
     candidates: list[CandidateRequest]
+
+
+class WeComRefreshRequest(BaseModel):
+    inspect_self_profile: bool = False
+
+
+class WeComSendRequest(BaseModel):
+    conversation: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=1, max_length=4000)
+    conversation_id: str | None = Field(default=None, max_length=200)
+    dry_run: bool = False
+
+
+class WeComSimulateRequest(BaseModel):
+    conversation: str = Field(default="模拟测试客户", min_length=1, max_length=200)
+    text: str = Field(min_length=1, max_length=4000)
+    reset: bool = False

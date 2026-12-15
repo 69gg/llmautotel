@@ -314,8 +314,13 @@ class SopPublish(SopModel):
     product_info: str = Field(default="", max_length=100_000)
 
 
-def compile_sop(graph: SopWorkbench) -> tuple[str, str]:
-    """把从开场出发、沿连线可达的节点编译成经销商 SOP 正文和开场白。"""
+def compile_sop(
+    graph: SopWorkbench, *, channel: Literal["phone", "wecom"] = "phone"
+) -> tuple[str, str]:
+    """把从开场出发、沿连线可达的节点编译成经销商 SOP 正文和开场白。
+
+    支持 channel='phone'（电话语音）与 channel='wecom'（企业微信文字聊天）双渠道泛化编译。
+    """
     if not graph.nodes:
         raise SopError("请至少放入一个开场节点")
     nodes = {node.id: node for node in graph.nodes}
@@ -352,25 +357,42 @@ def compile_sop(graph: SopWorkbench) -> tuple[str, str]:
 
     walk(start.id)
     index = {node_id: position + 1 for position, node_id in enumerate(order)}
-    lines = [
-        "【七要素与评级（内部规则，严禁向客户提及）】①电话能否接通；②有无购车计划；"
-        "③具体预算或意向车型；④有无旧车置换；⑤是否分期购车；⑥客户所在区域；⑦可否加上微信。"
-        "满足①②为潜在客户；再加③至⑥任一项为高意向客户；明确同意加微信为超高意向客户。"
-        "未回答的问题不算满足；拒绝加微信不影响已有评级。",
-        "按下面的节点顺序执行。客户已经说过的信息不要重复追问。"
-        "加微信贯穿介绍车型到约到店，但不宜频繁要求。",
-        "话术里的车型、金额、地址必须改成知识库或产品销售册中的事实，没有的就说需要核实，不得照搬示例数字。",
-        "不要把节点编号、分支名称读给客户。得知客户姓氏后把示例中的‘先生/女士’换成具体称呼。",
-        "",
-    ]
+    if channel == "wecom":
+        lines = [
+            "【企业微信客户要素与评级（内部规则，严禁向客户提及）】客户已通过企业微信建立联系，"
+            "核心了解：①购车计划；②具体预算或意向车型；③有无旧车置换；④全款或贷款；⑤所在区域；⑥到店试驾或专属顾问跟进意向。"
+            "未回答的问题不算满足；无需再次要求「加微信」。",
+            "按下面的节点顺序灵活推进。客户已经说过的信息不要重复追问；客户主动提问时优先回答当前问题。",
+            "话术里的车型、金额、地址必须改成知识库或产品销售册中的事实，没有的就说需要核实，不得照搬示例数字。",
+            "若参考话术中出现「来电/打电话/加您微信/让同事加您微信/收线/挂断」等电话用语，"
+            "请自动转化为企业微信在线聊天表达（例如直接在此发文字说明、预约到店试驾或转专属顾问跟进）。",
+            "不要把节点编号、分支名称发给客户。得知客户姓氏后把示例中的‘先生/女士’换成具体称呼。",
+            "",
+        ]
+    else:
+        lines = [
+            "【七要素与评级（内部规则，严禁向客户提及）】①电话能否接通；②有无购车计划；"
+            "③具体预算或意向车型；④有无旧车置换；⑤是否分期购车；⑥客户所在区域；⑦可否加上微信。"
+            "满足①②为潜在客户；再加③至⑥任一项为高意向客户；明确同意加微信为超高意向客户。"
+            "未回答的问题不算满足；拒绝加微信不影响已有评级。",
+            "按下面的节点顺序执行。客户已经说过的信息不要重复追问。"
+            "加微信贯穿介绍车型到约到店，但不宜频繁要求。",
+            "话术里的车型、金额、地址必须改成知识库或产品销售册中的事实，没有的就说需要核实，不得照搬示例数字。",
+            "不要把节点编号、分支名称读给客户。得知客户姓氏后把示例中的‘先生/女士’换成具体称呼。",
+            "",
+        ]
     for node_id in order:
         node = nodes[node_id]
         number = index[node_id]
-        lines.append(f"#{number} {node.title.strip() or _kind_label(node.kind)}")
-        if node.field:
-            lines.append(f"本步要确认：{FIELD_LABELS[node.field]}")
-        if node.script.strip():
-            lines.append(f"参考话术：{node.script.strip()}")
+        if channel == "wecom" and node.field == "wechat_intent":
+            lines.append(f"#{number} {node.title.strip() or _kind_label(node.kind)}（企微场景适配）")
+            lines.append("本步已处于企业微信会话中，无需再邀约加微信；自然改为发送车型优惠/门店地址或邀约到店试驾。")
+        else:
+            lines.append(f"#{number} {node.title.strip() or _kind_label(node.kind)}")
+            if node.field:
+                lines.append(f"本步要确认：{FIELD_LABELS[node.field]}")
+            if node.script.strip():
+                lines.append(f"参考话术：{node.script.strip()}")
         links: list[str] = []
         for port in node.outputs:
             edge = outgoing.get((node.id, port.id))
@@ -381,7 +403,11 @@ def compile_sop(graph: SopWorkbench) -> tuple[str, str]:
             title = target.title.strip() or _kind_label(target.kind)
             links.append(f"若「{label}」，进入 #{index[edge.target]} {title}")
         if node.kind == "end":
-            lines.append("本步说完后礼貌收线，不要再追问。")
+            lines.append(
+                "本步回复后礼貌收尾，不要再连续追发消息。"
+                if channel == "wecom"
+                else "本步说完后礼貌收线，不要再追问。"
+            )
         elif links:
             lines.append("分支：")
             lines.extend(f"- {item}" for item in links)

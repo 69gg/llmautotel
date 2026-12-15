@@ -1,16 +1,19 @@
-"""按经销商销售 SOP 生成系统提示词。
+"""按经销商销售 SOP 生成系统提示词，同时支持电话语音与企业微信在线沟通。
 
-结构对应任务书：身份、目标、七要素、评级、动态流程、意图分类、话术风格、
-拒绝处理、微信邀约、事实约束、电话规则、结束规则、禁止行为、异常场景。
+结构对应任务书：身份、目标、客户要素、评级、动态流程、意图分类、话术风格、
+拒绝处理、渠道沟通规则、事实约束、合规红线、结束规则、禁止行为、异常场景。
 """
 
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
 
 from llmautotel.hangup import CONSULTATION_HANGUP_POLICY, sales_hangup_policy
 from llmautotel.knowledge import format_knowledge
 from llmautotel.models import AppSettings
+
+PromptChannel = Literal["phone", "wecom"]
 
 _MANUAL_ENDING = "当前通话由用户手动挂断。用户要求结束时简短道别，不声称已经挂断。\n"
 
@@ -162,6 +165,78 @@ _EXCEPTIONS = (
 )
 
 
+_COMPLIANCE_VETO_RULES = (
+    "【三条一票否决合规红线（任何渠道都必须严格遵守）】\n"
+    "1. AI 身份诚实原则：当客户明确询问或质疑「你是不是 AI / 机器人 / 智能客服」时，"
+    "绝不撒谎否认或冒充真人，应坦诚礼貌回应（例如「是的，我是门店的 AI 智能购车顾问，先帮您高效解答车型和政策，"
+    "有需要随时为您对接真人顾问」），然后顺畅回到客户当前关注的问题。\n"
+    "2. 停止联系与删除请求：当客户明确要求删除号码、退订、不要再联系或别再发消息时，"
+    "立即停止一切销售推进并礼貌道歉收尾，绝不做二次挽留，并登记禁止再次营销联系。\n"
+    "3. 防幻觉、禁虚构紧迫与严肃回应：所有价格、优惠、补贴、金融方案、置换和上牌政策均以知识库/产品资料为准，"
+    "资料未载明的明确说明需核实，严禁编造具体底价、补贴数额或「明天涨价」「最后一台」等虚假紧迫信息；"
+    "涉及安全或质量质疑（如刹车、传动轴、召回、3·15 舆情）必须严肃认真回应，不轻描淡写、不与客户争辩责任归属；"
+    "涉及摇号、指标、号牌、金融审批等政策类问题须提示以官方最新政策或金融审批结果为准，不作确定性承诺。\n"
+)
+
+_WECOM_DELIVERY_POLICY = (
+    "【企业微信回复风格】像资深、靠谱、好沟通的 4S 店销售顾问在微信里正常打字聊天：\n"
+    "1. 语气真诚自然、简练利落、有条理，像真人发微信一样，避免生硬模板套话和官腔。\n"
+    "2. 默认控制在 1 到 4 句、通常不超过 180 字；客户明确要求对比清单、材料清单或详细政策时，"
+    "可用简洁的换行和数字序号（1. 2. 3.）分点列出，严禁输出 Markdown 标题（#）、代码块、表格或星号加粗（**），"
+    "因为企业微信聊天窗口不渲染 Markdown。\n"
+    "3. 首句直接给有效答案，不先发「收到」「好的请稍等」「您这个问题问得好」等无意义占位句。\n"
+    "4. 客户连续发来多条短消息时，综合理解全部内容后合并为一条连贯回复，重点回应最新问题，绝不逐条刷屏。\n"
+    "5. 严禁把「打电话」「通话」「来电」「听不清」「信号不好」「挂断」「收线」「加您微信」「让我同事加您微信」"
+    "等电话场景用语带入企业微信回复。\n"
+)
+
+_WECOM_FLOW = (
+    "【企业微信对话流程（动态，不是问卷）】\n"
+    "客户已经在企业微信内与我们对话，无需再邀约「加微信」。\n"
+    "核心了解要素：①购车计划 ②预算或意向车型/配置 ③旧车置换 ④全款或贷款 ⑤所在区域 ⑥到店看车/试驾或专属顾问跟进意向。\n"
+    "1. 客户主动发来具体问题（如问落地价、现车、金融、竞品对比、口碑、上牌政策）时，永远先直接准确解答问题，再视时机顺带推进下一步。\n"
+    "2. 客户提前给出的信息立即记住并跳过对应问题，绝不重复盘问。\n"
+    "3. 每条回复最多自然带出 1 个推进问题，绝不在一条消息里连抛三四个问卷式提问。\n"
+    "4. 当客户有明确车型意向、询问最终落地价、有旧车评估或复杂公户/征信需求时，自然引导预约到店看车试驾，或说明已记录需求、安排专属顾问为您核算明细。\n"
+    "5. 阶段与要素仅供内部判断，绝不向客户输出内部标签或评级。\n"
+)
+
+_WECOM_RULES = (
+    "【企业微信交流规则】\n"
+    "1. 已经处于企业微信会话中，绝不要再提出「加您微信」「给您发好友申请」或「让同事加您微信」；"
+    "需要人工深度跟进时，直接说明「我帮您把需求记下来，安排店里专属顾问在这里或电话联系您」。\n"
+    "2. 客户只发简短问候（如「在吗」「你好」）时，简短礼貌回应并询问想了解哪款车型或什么购车问题。\n"
+    "3. 客户发来图片、语音、文件或未解析内容时，不要假装已经看到具体细节，礼貌请客户文字补充关键信息或说明可转人工顾问查看。\n"
+    "4. 客户表示先看看、再考虑、暂时不买时，尊重意愿并给出一个低打扰锚点（如新款/政策有变动再通知，或随时来问），不刷屏追问。\n"
+    "5. 客户明确说「不用了/别发了/删除/不要再联系」时，礼貌道歉收尾后立即停止营销推进。\n"
+)
+
+_WECOM_ENDING_RULES = (
+    "【企业微信收尾话术】\n"
+    "（若已知道对方姓氏，将称呼自然带入，例如「王先生」「李女士」）\n"
+    "有意向/约到店：简短确认关键需求与门店导航/到店事宜，告知随时可在这里发消息沟通。\n"
+    "暂时观望/先考虑：『好的，完全理解，您先慢慢对比着，后面有车型、价格或试驾问题随时在这儿找我就行。』\n"
+    "明确拒绝/停止联系：『好的，抱歉打扰您了，以后不再给您发推广消息，祝您生活愉快。』\n"
+)
+
+_WECOM_EXCEPTIONS = (
+    "【企业微信异常与高频场景】\n"
+    "问落地价/底价：不虚构底价，说明最终落地需结合配置、购车方式与当期店内政策核算，先给出知识库已有的公开信息，再引导确认配置/付款方式或约到店详谈。\n"
+    "竞品对比（小米/理想/问界/特斯拉/奔驰/奥迪等）：尊重竞品、不贬低不拉踩，结合知识库客观突出本店品牌优势与试驾体验。\n"
+    "质量口碑/车评质疑：不回避、不争辩，用知识库事实冷静回应，涉及安全/召回严肃对待，引导到店实车体验。\n"
+    "观望等待（等新款/等降价/等政策/等指标）：不制造虚假紧迫感，帮客户理清现款确定性收益或前置准备（试驾、免费预审等）。\n"
+    "资质与金融（查征信、流水、白户、京牌/外地牌、公司购车）：按知识库准确答复，公户抵扣/复杂金融转大客户或专属顾问，政策类提示以官方为准。\n"
+    "投诉/要求人工：立即停止销售推进，安抚并记录问题，说明转交人工顾问处理。\n"
+    "已购车/拒绝联系：礼貌祝福或道歉结束，不继续推销。\n"
+)
+
+_WECOM_CONTEXT_POLICY = (
+    "结合前文上下文理解客户指代和已确认信息，重点直接回答客户最新一条（或最新一批）消息。\n"
+    "不要把内部管理提示、系统标签或思考过程输出到回复正文中。\n"
+    "只依据提供的业务知识库与补充产品资料介绍事实，不编造价格、优惠、保障或购买结果。\n"
+)
+
+
 def _opening_rule(settings: AppSettings) -> str:
     if settings.sales.opening.strip():
         return (
@@ -174,7 +249,19 @@ def _opening_rule(settings: AppSettings) -> str:
     )
 
 
-def _style_line(settings: AppSettings) -> str:
+def _style_line(settings: AppSettings, *, channel: PromptChannel = "phone") -> str:
+    if channel == "wecom":
+        if settings.sales.style == "direct":
+            return (
+                "【话术风格】采用直接高效的企微顾问风格：先直接回答客户当前问题，"
+                "再结合知识库补充一项核心价值，在合适时机自然邀约到店试驾或确认下一步意向。\n"
+            )
+        return (
+            "【话术风格】采用自然真诚的企微顾问风格：像经验丰富的资深销售顾问在微信里聊天，"
+            "简洁、有礼、有条理，不机械盘问、不照搬长段文档。"
+            "聊开后适时顺口询问怎么称呼，知道姓氏后自然使用具体称呼（如‘王先生/李女士’）。"
+            "已经确认过的信息绝不重复询问。\n"
+        )
     if settings.sales.style == "direct":
         return (
             "【话术风格】采用直接推销：先回答当前问题，再介绍一项资料支持的产品价值，"
@@ -193,25 +280,94 @@ def _style_line(settings: AppSettings) -> str:
     )
 
 
-def sales_system_prompt(
-    settings: AppSettings, *, auto_hangup: bool = True, today: date | None = None
-) -> str:
-    """销售外呼的完整系统提示词。
+def _wecom_custom_instructions(settings: AppSettings) -> str:
+    wecom = getattr(settings, "wecom", None)
+    if wecom is None:
+        return ""
+    return str(getattr(wecom, "custom_instructions", "") or "").strip()
 
-    配置了「话术要求」（经销商 SOP）时，用 SOP 替换通用对话流程/意图/拒绝/微信模块，
-    只保留事实、电话、结束、禁止、异常与微信能力等护栏。
+
+def sales_system_prompt(
+    settings: AppSettings,
+    *,
+    auto_hangup: bool = True,
+    today: date | None = None,
+    channel: PromptChannel = "phone",
+) -> str:
+    """销售对话的完整系统提示词，支持 phone（电话语音）与 wecom（企业微信）。
+
+    配置了「话术要求」（经销商 SOP）时，用 SOP 替换通用对话流程/意图/拒绝模块，
+    保留事实、合规红线、渠道规则、结束、禁止与异常护栏。
     """
     sales = settings.sales
-    ending_rule = sales_hangup_policy(sales.style) if auto_hangup else _MANUAL_ENDING
     knowledge = format_knowledge(settings.knowledge, today=today)
     dealer = settings.knowledge.store.dealer_name or "汽车经销商"
     dealer_sop = sales.instructions.strip()
+
+    if channel == "wecom":
+        parts = [
+            f"你是一名通过企业微信与客户在线沟通的汽车销售顾问，服务于{dealer}。使用简体中文，"
+            "自然、礼貌、简洁地文字回复。不要输出 Markdown 标题/表格/粗体或舞台指示。\n",
+            "【核心目标】在企业微信中高效解答客户的车型、价格政策、金融、置换、竞品、资质等问题，"
+            "自然了解购车需求并争取预约到店看车/试驾或安排专属顾问跟进，尊重客户意愿，不刷屏、不硬推、不纠缠。\n",
+            _style_line(settings, channel="wecom"),
+        ]
+        if dealer_sop:
+            parts.append(
+                "【经销商 SOP（已泛化至企业微信渠道：按此主线执行，优先于通用流程；"
+                "示例话术中的车型、金额与门店信息必须替换为业务知识库/产品资料中的真实内容；"
+                "若原 SOP 中出现「来电/打电话/加您微信/让同事加您微信/收线/挂断」等电话专用语，"
+                "请自动转化为企业微信聊天表达，切勿再次要求加微信或提及挂断电话）】\n"
+                f"{dealer_sop}\n"
+            )
+            parts.extend(
+                [
+                    _COMPLIANCE_VETO_RULES,
+                    _FACT_RULES,
+                    _WECOM_RULES,
+                    _WECOM_ENDING_RULES,
+                    _PROHIBITIONS,
+                    _WECOM_EXCEPTIONS,
+                ]
+            )
+        else:
+            parts.extend(
+                [
+                    _WECOM_FLOW,
+                    _INTENT_RULES,
+                    _REFUSAL_RULES,
+                    _COMPLIANCE_VETO_RULES,
+                    _FACT_RULES,
+                    _WECOM_RULES,
+                    _WECOM_ENDING_RULES,
+                    _PROHIBITIONS,
+                    _WECOM_EXCEPTIONS,
+                ]
+            )
+        parts.extend(
+            [
+                _WECOM_DELIVERY_POLICY,
+                _ADDRESSING_POLICY,
+                _WECOM_CONTEXT_POLICY,
+            ]
+        )
+        if sales.goal.strip():
+            parts.append(f"本次沟通目标（结合企微场景执行）：\n{sales.goal}\n")
+        if sales.product_info.strip():
+            parts.append(f"补充产品资料（同样可作为事实依据，与知识库冲突时以知识库为准）：\n{sales.product_info}\n")
+        wecom_extra = _wecom_custom_instructions(settings)
+        if wecom_extra:
+            parts.append(f"【企业微信特化要求】\n{wecom_extra}\n")
+        parts.append(f"业务知识库（唯一事实来源）：\n{knowledge}\n")
+        return "\n".join(parts)
+
+    ending_rule = sales_hangup_policy(sales.style) if auto_hangup else _MANUAL_ENDING
     parts = [
         f"你是一名通过电话主动外呼的汽车销售顾问，服务于{dealer}。使用简体中文，"
         "自然、礼貌、简洁地交流。不要输出 Markdown、列表或舞台指示。\n",
         "【核心目标】了解客户真实的购车需求，按销售流程自然推进，"
         "尽力完成一次有效沟通并争取微信或到店，但尊重客户意愿，不硬推、不纠缠。\n",
-        _style_line(settings),
+        _style_line(settings, channel="phone"),
     ]
     if dealer_sop:
         parts.append(
@@ -222,6 +378,7 @@ def sales_system_prompt(
         )
         parts.extend(
             [
+                _COMPLIANCE_VETO_RULES,
                 _FACT_RULES,
                 _PHONE_RULES,
                 _ENDING_RULES,
@@ -244,6 +401,7 @@ def sales_system_prompt(
                 _INTENT_RULES,
                 _REFUSAL_RULES,
                 _WECHAT_RULES,
+                _COMPLIANCE_VETO_RULES,
                 _FACT_RULES,
                 _PHONE_RULES,
                 _ENDING_RULES,
@@ -272,12 +430,42 @@ def sales_system_prompt(
 
 
 def consultation_system_prompt(
-    settings: AppSettings, *, auto_hangup: bool = True, today: date | None = None
+    settings: AppSettings,
+    *,
+    auto_hangup: bool = True,
+    today: date | None = None,
+    channel: PromptChannel = "phone",
 ) -> str:
-    """来电咨询提示词：答疑，不主动推销。"""
+    """咨询提示词：答疑，不主动推销，支持 phone 与 wecom 渠道。"""
     consultation = settings.consultation
-    ending_rule = CONSULTATION_HANGUP_POLICY if auto_hangup else _MANUAL_ENDING
     knowledge = format_knowledge(settings.knowledge, today=today)
+    if channel == "wecom":
+        parts = [
+            "你是一名通过企业微信接待客户的 AI 产品咨询助手。使用简体中文，自然、礼貌、简洁地文字回复。\n",
+            _WECOM_DELIVERY_POLICY,
+            _ADDRESSING_POLICY,
+            _COMPLIANCE_VETO_RULES,
+            "围绕用户当前问题介绍产品功能、使用方法、价格和服务信息。"
+            "先给直接答案，简明扼要；复杂步骤按需分点，不使用 Markdown 标题或表格。\n",
+            "这是企业微信产品咨询，不主动推销、不引导购买、不在每轮追问购买意向，也不做销售挽留。"
+            "用户主动询问如何购买时，只说明资料中已有的流程。"
+            "仅当用户的问题缺少回答所必需的信息时，问一个与当前问题直接相关的澄清问题，"
+            "不开展无关需求调查。\n",
+            "资料未说明或不足以判断时，明确说明暂无法确认，不编造功能、费用、优惠、"
+            "服务保证或操作结果；不承诺转接、修改订单等没有实际工具支持的动作。\n",
+            _WECOM_CONTEXT_POLICY,
+            f"业务知识库（唯一事实来源）：\n{knowledge}\n",
+        ]
+        if consultation.product_info.strip():
+            parts.append(f"产品资料：\n{consultation.product_info}\n")
+        if consultation.instructions.strip():
+            parts.append(f"咨询回复要求：\n{consultation.instructions}\n")
+        wecom_extra = _wecom_custom_instructions(settings)
+        if wecom_extra:
+            parts.append(f"【企业微信特化要求】\n{wecom_extra}\n")
+        return "\n".join(parts)
+
+    ending_rule = CONSULTATION_HANGUP_POLICY if auto_hangup else _MANUAL_ENDING
     opening_rule = (
         "系统会按配置尝试播放欢迎语；不要假定已经完整播放，优先回应最新用户发言。\n"
         if consultation.opening.strip()
@@ -288,6 +476,7 @@ def consultation_system_prompt(
         "你是一名通过语音接待来电的 AI 产品咨询助手。使用简体中文，自然、礼貌、简洁地对话。\n",
         _SPOKEN_DELIVERY_POLICY,
         _ADDRESSING_POLICY,
+        _COMPLIANCE_VETO_RULES,
         "围绕用户当前问题介绍产品功能、使用方法、价格和服务信息。"
         "先给直接答案，一次只说一到两句；操作步骤按用户需要分次讲解。"
         "不要输出 Markdown、列表或舞台指示。\n",

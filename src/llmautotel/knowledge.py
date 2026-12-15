@@ -201,13 +201,13 @@ def format_knowledge(knowledge: KnowledgeSettings | None, *, today: date | None 
         text = " ".join(brochure.text.split())
         if not text:
             continue
-        clipped = text[:4000]
-        if len(text) > 4000:
+        clipped = text[:8000]
+        if len(text) > 8000:
             clipped += "…（销售册较长，只引用以上摘录）"
         brochure_lines.append(f"- {brochure.filename or '销售册'}：{clipped}")
     if brochure_lines:
         lines.append("【产品销售册】")
-        lines.extend(brochure_lines[:6])
+        lines.extend(brochure_lines[:12])
 
     if not lines:
         return "（知识库为空；不得编造门店、车型、价格、优惠和金融政策。）"

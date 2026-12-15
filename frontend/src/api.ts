@@ -1,4 +1,4 @@
-import type { AccountInfo, CallRecord, CallSummary, CustomerProfileOutput, EndReason, InboundProviderStatus, KnowledgeSettings, OutboundContact, Settings, SettingsUpdate, SopWorkbench, StartCallResult, TelephonyProvider, TelephonyProviderName, UsageSummary } from './types';
+import type { AccountInfo, CallRecord, CallSummary, CustomerProfileOutput, EndReason, InboundProviderStatus, KnowledgeSettings, OutboundContact, Settings, SettingsUpdate, SopWorkbench, StartCallResult, TelephonyProvider, TelephonyProviderName, UsageSummary, WeComSimulateResult, WeComStatus } from './types';
 
 export class ApiError extends Error {
   constructor(message: string, public readonly status: number) {
@@ -75,4 +75,21 @@ export const api = {
     return request<Settings>('/api/knowledge/brochures', { method: 'POST', body });
   },
   deleteBrochure: (id: string) => request<Settings>(`/api/knowledge/brochures/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  wecomStatus: (signal?: AbortSignal) => request<WeComStatus>('/api/wecom/status', { signal }),
+  wecomRefreshLogin: (inspectSelfProfile = false) => request<Record<string, unknown>>('/api/wecom/refresh-login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ inspect_self_profile: inspectSelfProfile }),
+  }),
+  wecomSend: (body: { conversation: string; text: string; conversation_id?: string; dry_run?: boolean }) => request<Record<string, unknown>>('/api/wecom/send', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }),
+  wecomSimulate: (body: { conversation: string; text: string; reset?: boolean }) => request<WeComSimulateResult>('/api/wecom/simulate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }),
+  wecomResetConversation: (conversation: string) => request<{ conversation: string; reset: boolean }>(`/api/wecom/conversations/${encodeURIComponent(conversation)}/reset`, { method: 'POST' }),
 };
