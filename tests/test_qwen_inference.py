@@ -86,7 +86,8 @@ def test_decoder_obeys_eos_limit_and_interruption() -> None:
     assert capture_decoder(None, {"service_llm_cuda_graph": True}) is None
 
 
-def test_grouped_single_token_matches_repeated_kv_with_mask() -> None:
+@pytest.mark.parametrize("matmul", [False, True])
+def test_grouped_single_token_matches_repeated_kv_with_mask(matmul: bool) -> None:
     torch = pytest.importorskip("torch")
     module = SimpleNamespace(training=False, num_key_value_groups=4)
     query = torch.randn(1, 8, 1, 16)
@@ -95,7 +96,7 @@ def test_grouped_single_token_matches_repeated_kv_with_mask() -> None:
     expected = torch.nn.functional.scaled_dot_product_attention(
         query, key.repeat_interleave(4, 1), value.repeat_interleave(4, 1), mask
     )
-    actual, _ = grouped_decode(module, query, key, value, mask, scaling=0.25)
+    actual, _ = grouped_decode(module, query, key, value, mask, scaling=0.25, matmul=matmul)
     torch.testing.assert_close(actual, expected.transpose(1, 2))
     with pytest.raises(ValueError, match="single_token"):
         grouped_decode(module, query.expand(-1, -1, 2, -1), key, value, mask, scaling=0.25)

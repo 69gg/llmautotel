@@ -191,6 +191,7 @@
   "service_llm_cuda_graph": true,
   "service_llm_grouped_decode": true,
   "service_llm_fla": true,
+  "service_llm_prefill_warmup_tokens": 8704,
   "service_max_output_tokens": 768,
   "service_max_request_bytes": 8388608,
   "service_max_tts_chars": 2000,

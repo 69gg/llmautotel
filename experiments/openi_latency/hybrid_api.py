@@ -26,10 +26,10 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 if __package__:
-    from .qwen_inference import SystemPrefix, capture_decoder, enable_fla
+    from .qwen_inference import SystemPrefix, capture_decoder, enable_fla, warm_long_prompt
     from .vox_worker import VoxService
 else:
-    from qwen_inference import SystemPrefix, capture_decoder, enable_fla
+    from qwen_inference import SystemPrefix, capture_decoder, enable_fla, warm_long_prompt
     from vox_worker import VoxService
 
 
@@ -213,6 +213,8 @@ class ModelAPI:
         self.first_audio = FirstAudioPriority(config.get("service_tts_first_audio_priority", False))
         self.prefix = SystemPrefix(config.get("service_llm_prefix_min_tokens", 0))
         self.fla = enable_fla(models, config)
+        if self.fla:
+            warm_long_prompt(models, config)
         self.decoder = capture_decoder(models, config)
         self.last_generation: dict[str, int | float] = {}
         self.last_asr: dict[str, float] = {}
@@ -539,6 +541,8 @@ def create_app(config: dict[str, Any], backend: Any) -> FastAPI:
                 "fla": backend.fla,
                 "cuda_graph": backend.decoder is not None,
                 "grouped_decode": bool(backend.decoder and backend.decoder.grouped),
+                "attention": backend.decoder.mode if backend.decoder else "eager",
+                "warmup_step_ms": backend.decoder.step_ms if backend.decoder else {},
                 "prefix_tokens": len(backend.prefix.ids),
                 "prefix_hits": backend.prefix.hits,
                 "prefix_builds": backend.prefix.builds,

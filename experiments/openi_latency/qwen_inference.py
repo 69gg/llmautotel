@@ -5,7 +5,9 @@ from __future__ import annotations
 import copy
 import inspect
 import logging
+import math
 from collections.abc import Callable, Iterator
+from functools import partial
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -73,6 +75,7 @@ def grouped_decode(
     attention_mask: Any,
     *,
     scaling: float,
+    matmul: bool = False,
     **kwargs: Any,
 ) -> tuple[Any, None]:
     """单 token 共享同一个可见区间，将同组查询头合并到序列维，避免复制整段 KV。"""
@@ -82,7 +85,13 @@ def grouped_decode(
     if length != 1 or module.training or attention_mask is None:
         raise ValueError("expected_masked_single_token_inference")
     grouped = query.reshape(batch, key.shape[1], module.num_key_value_groups, width)
-    result = scaled_dot_product_attention(grouped, key, value, attention_mask, scale=scaling)
+    if matmul:
+        # 极短查询、长 KV 的场景中，分开执行矩阵乘法有时能用上更多计算单元。
+        scores = (grouped @ key.transpose(-2, -1)).float().mul_(scaling)
+        scores.masked_fill_(~attention_mask, -math.inf)
+        result = scores.softmax(dim=-1).to(value.dtype) @ value
+    else:
+        result = scaled_dot_product_attention(grouped, key, value, attention_mask, scale=scaling)
     return result.reshape(batch, 1, heads, width), None
 
 
@@ -148,6 +157,8 @@ class GreedyGraph:
         self.eos = set(eos if isinstance(eos, list) else [eos])
         self.graph: Any = None
         self.grouped = False
+        self.mode = "sdpa"
+        self.step_ms: dict[str, float] = {}
 
     def prefill(self, ids: Any, past: Any) -> None:
         length = past.get_seq_length() if past is not None else 0
@@ -179,7 +190,7 @@ class GreedyGraph:
         self.token.copy_(output.logits[:, -1].argmax(-1, keepdim=True))
         self.position.add_(1)
 
-    def capture(self, ids: Any, expected: Any, grouped: bool = False) -> None:
+    def capture(self, ids: Any, expected: Any, mode: str = "sdpa") -> None:
         import torch
         from transformers import AttentionInterface
 
@@ -187,10 +198,12 @@ class GreedyGraph:
         self.prefill(ids, None)
         previous = self.model.config._attn_implementation
         try:
-            if grouped:
-                AttentionInterface.register("qwen_grouped_decode", grouped_decode)
-                self.model.set_attn_implementation("qwen_grouped_decode")
-            self.grouped = self.model.config._attn_implementation == "qwen_grouped_decode"
+            if mode != "sdpa":
+                key = "qwen_" + mode
+                AttentionInterface.register(key, partial(grouped_decode, matmul=mode == "matmul"))
+                self.model.set_attn_implementation(key)
+                if self.model.config._attn_implementation != key:
+                    raise RuntimeError("grouped_attention_unavailable")
             self._record(torch)
         finally:
             if self.model.config._attn_implementation != previous:
@@ -200,6 +213,32 @@ class GreedyGraph:
         generated = [item.item() for item in self.tokens(ids, None, len(reference), lambda: False)]
         if len(reference) < 2 or generated != reference:
             raise ValueError("graph_warmup_mismatch")
+
+    def select(self, ids: Any, expected: Any, steps: int) -> None:
+        import torch
+
+        # 在同一卡、同一缓存容量下只比较通过预热校验的实现。只保留较快的图。
+        graphs = {}
+        for mode in ("grouped_sdpa", "matmul"):
+            try:
+                self.capture(ids, expected, mode)
+                start = torch.cuda.Event(enable_timing=True)
+                end = torch.cuda.Event(enable_timing=True)
+                start.record()
+                for _ in range(steps):
+                    self.graph.replay()
+                end.record()
+                end.synchronize()
+                self.step_ms[mode] = round(start.elapsed_time(end) / steps, 3)
+                graphs[mode] = self.graph
+            except Exception:
+                logger.exception("跳过不可用的分组解码实现 %s", mode)
+        if not graphs:
+            self.capture(ids, expected)
+            return
+        self.mode = min(graphs, key=self.step_ms.__getitem__)
+        self.grouped = True
+        self.graph = graphs[self.mode]
 
     def _record(self, torch: Any) -> None:
         stream = torch.cuda.Stream()
@@ -227,6 +266,23 @@ class GreedyGraph:
                 return
 
 
+def warm_long_prompt(models: Any, config: dict[str, Any]) -> None:
+    """用重复的预热文本触发长序列算子编译，不缓存预热提示或客户资料。"""
+    count = min(config.get("service_llm_prefill_warmup_tokens", 0),
+                config.get("service_max_input_tokens", 0))
+    if count <= 0:
+        return
+    try:
+        with models.torch.inference_mode():
+            ids, _ = models.llm_warmup
+            prefix = ids.repeat(1, math.ceil(count / ids.shape[1]))[:, :count]
+            past = models.llm(input_ids=prefix, use_cache=True, logits_to_keep=1).past_key_values
+            models.llm(input_ids=ids, past_key_values=past, use_cache=True, logits_to_keep=1)
+            models.torch.cuda.synchronize()
+    except Exception:
+        logger.exception("跳过长上下文预热")
+
+
 def capture_decoder(models: Any, config: dict[str, Any]) -> GreedyGraph | None:
     if not config.get("service_llm_cuda_graph", False):
         return None
@@ -237,12 +293,9 @@ def capture_decoder(models: Any, config: dict[str, Any]) -> GreedyGraph | None:
             capacity = config["service_max_input_tokens"] + config["service_max_output_tokens"]
             decoder = GreedyGraph(models.llm, capacity)
             if config.get("service_llm_grouped_decode", False):
-                try:
-                    decoder.capture(*models.llm_warmup, grouped=True)
-                    return decoder
-                except Exception:
-                    logger.exception("分组解码自检失败，改用原始 SDPA 录图")
-            decoder.capture(*models.llm_warmup)
+                decoder.select(*models.llm_warmup, steps=config["llm_warmup_tokens"])
+            else:
+                decoder.capture(*models.llm_warmup)
             return decoder
     except Exception:
         logger.exception("CUDA Graph 自检失败，保留 Transformers 逐步解码")
