@@ -35,6 +35,7 @@ from llmautotel.telephony.settings import TelephonyProviderName
 if TYPE_CHECKING:
     from pipecat.transports.smallwebrtc.connection import SmallWebRTCConnection
     from pipecat.transports.smallwebrtc.request_handler import SmallWebRTCRequestHandler
+    from websockets.asyncio.client import ClientConnection
 
     from llmautotel.telephony.cloud import CloudReport
     from llmautotel.voice import VoiceCallbacks
@@ -115,6 +116,7 @@ class ActiveCall:
     requested_reason: str | None = None
     error: str | None = None
     incoming: IncomingCall | None = None
+    direct: ClientConnection | None = None
 
 
 class SessionManager:
@@ -129,8 +131,10 @@ class SessionManager:
         incoming_factory: IncomingFactory = default_incoming_factory,
         handler_factory: Callable[[], SmallWebRTCRequestHandler] | None = None,
         ice_servers: list[RTCIceServer] | None = None,
+        seed_primary: bool = False,
     ) -> None:
         self.store = store
+        self.seed_primary = seed_primary
         self._calls: dict[str, ActiveCall] = {}
         self._lock = asyncio.Lock()
         self._max_concurrent_calls = max(1, max_concurrent_calls)
@@ -153,7 +157,9 @@ class SessionManager:
                 return active
         return None
 
-    def _voice_settings(self, settings: AppSettings) -> AppSettings:
+    def _voice_settings(self, settings: AppSettings, *, direct: bool = False) -> AppSettings:
+        if self.seed_primary and not direct and settings.voice.pipeline != "seed_realtime":
+            raise HTTPException(409, "主站仅提供 Seed-Realtime，请从启智页面开始自部署通话。")
         if settings.voice.pipeline == "gpu" and any(
             call.settings.voice.pipeline == "gpu"
             and call.record.provider not in {"aliyun", "tencent"}
@@ -196,6 +202,7 @@ class SessionManager:
         lead: LeadInfo | None = None,
         pipeline: ComparisonPipeline | None = None,
         compare_with: str | None = None,
+        direct: ClientConnection | None = None,
     ) -> dict[str, Any]:
         async with self._lock:
             if len(self._calls) >= self._max_concurrent_calls:
@@ -213,7 +220,7 @@ class SessionManager:
                 business._knowledge_date = date.today()
             if pipeline is not None:
                 business.voice.pipeline = pipeline
-            settings = self._voice_settings(business)
+            settings = self._voice_settings(business, direct=direct is not None)
             missing = settings.missing_call_fields()
             if missing:
                 raise HTTPException(422, "请先配置：" + "、".join(missing))
@@ -229,9 +236,17 @@ class SessionManager:
                 account=account,
                 settings=settings.public(),
             )
-            active = ActiveCall(record, settings.model_copy(deep=True), self._handler_factory())
+            active = ActiveCall(
+                record,
+                settings.model_copy(deep=True),
+                handler=self._handler_factory() if direct is None else None,
+                direct=direct,
+            )
             await self.store.save_call(record)
             self._calls[record.id] = active
+            if direct is not None:
+                active.task = asyncio.create_task(self._run_voice(active))
+                return {"call": record.model_dump(mode="json")}
             active.watchdog = asyncio.create_task(self._watch_connection(active))
             return {
                 "call": record.model_dump(mode="json"),
@@ -554,7 +569,13 @@ class SessionManager:
             callbacks = VoiceCallbacks(
                 on_state, on_message, on_error, on_latency, on_usage, on_gender
             )
-            if active.incoming is not None:
+            if active.direct is not None:
+                from llmautotel.openi_page import DirectCall
+
+                active.voice = DirectCall(
+                    active.direct, active.record.id, active.settings, callbacks
+                )
+            elif active.incoming is not None:
                 active.voice = self._incoming_factory(
                     active.incoming, active.record.id, active.settings, callbacks
                 )
@@ -598,6 +619,8 @@ class SessionManager:
         try:
             if active.handler is not None:
                 await active.handler.close()
+            if active.direct is not None:
+                await active.direct.close()
         except Exception:
             active.error = active.error or "连接清理失败，请确认远端状态"
         finally:

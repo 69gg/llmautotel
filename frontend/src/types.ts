@@ -310,6 +310,7 @@ export interface TokenUsage {
 }
 
 export interface AccountInfo {
+  site?: 'seed';
   username: string;
 }
 

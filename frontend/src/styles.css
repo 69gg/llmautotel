@@ -279,3 +279,9 @@ input, textarea, select { width: 100%; outline: none; border: 1px solid #dce1d5;
   .sop-canvas { border-radius: 14px; }
   .wb-actions .button { flex: 1; }
 }
+
+.topbar .gpu-link { margin-left: auto; margin-right: 22px; padding: 9px 13px; font-size: 12px; }
+@media (max-width: 660px) {
+  .topbar .gpu-link { margin-right: 0; }
+  .topbar .gpu-link + .workspace-status { display: none; }
+}

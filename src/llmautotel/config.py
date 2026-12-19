@@ -41,6 +41,7 @@ class RuntimeConfig:
     connection_timeout_seconds: float = 30
     frontend_dir: Path = Path(__file__).resolve().parents[2] / "frontend" / "dist"
     ice_servers: list[RTCIceServer] = field(default_factory=list, repr=False)
+    seed_primary: bool = False
 
     @classmethod
     def from_environment(cls) -> "RuntimeConfig":
@@ -53,4 +54,5 @@ class RuntimeConfig:
             ),
             frontend_dir=Path(os.environ.get("LLMAUTOTEL_FRONTEND_DIR", str(cls().frontend_dir))),
             ice_servers=parse_ice_servers(os.environ.get("LLMAUTOTEL_ICE_SERVERS", "[]")),
+            seed_primary=os.environ.get("LLMAUTOTEL_SEED_PRIMARY") == "1",
         )

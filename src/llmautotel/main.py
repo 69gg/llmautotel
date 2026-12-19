@@ -14,7 +14,7 @@ from uuid import uuid4
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
 from pydantic import BaseModel, Field
@@ -25,6 +25,7 @@ from llmautotel.config import RuntimeConfig
 from llmautotel.knowledge import Brochure, touch
 from llmautotel.lead import LeadInfo
 from llmautotel.models import AppSettings, CallRecord, ComparisonPipeline
+from llmautotel.openi_page import OpenIEntries
 from llmautotel.sessions import SessionManager
 from llmautotel.sop import SopError, SopPublish, SopWorkbench, compile_sop
 from llmautotel.sop_publish import apply_publish
@@ -49,7 +50,9 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
             app.state.store,
             connection_timeout_seconds=config.connection_timeout_seconds,
             ice_servers=config.ice_servers,
+            seed_primary=config.seed_primary,
         )
+        app.state.openi = OpenIEntries(config.data_dir, app.state.sessions)
         app.state.incoming = IncomingService(app.state.store, app.state.sessions)
         app.state.incoming.start()
         app.state.wecom = WeComService(app.state.store)
@@ -59,6 +62,7 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
         finally:
             await app.state.wecom.close()
             app.state.incoming.pause()
+            await app.state.openi.close()
             await app.state.sessions.close()
             await app.state.incoming.close()
 
@@ -79,7 +83,17 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
 
     @app.get("/api/me")
     async def current_user(request: Request) -> dict[str, str]:
+        if config.seed_primary:
+            return {"username": resolve_account(request), "site": "seed"}
         return {"username": resolve_account(request)}
+
+    @app.get("/api/openi/launch")
+    async def launch_openi(request: Request, compare_with: str | None = None) -> RedirectResponse:
+        if not config.seed_primary:
+            raise HTTPException(404, "未启用独立启智页面")
+        if compare_with is not None and not 1 <= len(compare_with) <= 128:
+            raise HTTPException(422, "无效的对照通话")
+        return await request.app.state.openi.launch(resolve_account(request), compare_with)
 
     @app.get("/api/usage")
     async def usage_summary(request: Request) -> dict[str, Any]:
@@ -91,6 +105,8 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
 
     @app.put("/api/settings")
     async def put_settings(settings: AppSettings, request: Request) -> dict[str, Any]:
+        if config.seed_primary and settings.voice.pipeline != "seed_realtime":
+            raise HTTPException(422, "主站固定使用 Seed-Realtime，请从启智页面使用自部署模型。")
         async with request.app.state.settings_lock:
             saved = await request.app.state.store.save_settings(settings)
         await request.app.state.wecom.reconfigure()

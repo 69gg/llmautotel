@@ -10,6 +10,8 @@
 
 ## 双链路配置
 
+以下配置文件格式两种部署均可用。第 3 步的单站试呼方式仅适用于原转发模式。分站模式请从 Seed 主站的“启智 GPU 直连”进入。
+
 启智使用 `gpu`，火山使用 `seed_realtime`，两条链路都由业务服务器接入。独立 HTTP 编排仍叫 `local`。历史章节中的在线任务和域名只对应当时的部署。
 
 1. 在启智使用工作镜像、SenseVoiceSmall 和 Qwen3-1.7B 两份挂载。镜像含 Qwen3-TTS Base 0.6B 和参考音。启动文件为 `openi_start.py`，GPU 代码包需包含配套的 `realtime_service.py`、`requirements-realtime.lock` 和 `app_src/llmautotel`。启用 `serve_models` 和 `serve_realtime`，在私有部署配置中保存令牌散列。仅使用平台分配的正式推理入口。

@@ -7,7 +7,7 @@ import { Icon } from './Icon';
 const DEFAULT_VOICE = 'zh_female_vv_jupiter_bigtts';
 const CUSTOM_OPTION = '__custom__';
 
-export function ModelsPage({ settings, onSave }: { settings: Settings; onSave: (value: Settings) => void }) {
+export function ModelsPage({ settings, onSave, primary }: { primary?: boolean; settings: Settings; onSave: (value: Settings) => void }) {
   const [savedSettings, setSavedSettings] = useState(settings);
   const [changes, setChanges] = useState<Partial<Settings['voice']>>({});
   const draft = { voice: { ...savedSettings.voice, ...changes } };
@@ -51,17 +51,17 @@ export function ModelsPage({ settings, onSave }: { settings: Settings; onSave: (
   }
 
   return <form className="settings-form" onSubmit={save}>
-    <div className="page-heading"><div><p className="eyebrow">语音设置</p><h1>模型连接</h1><p className="subtle">设置所有账号的默认语音链路。单次试呼可在“语音通话”页切换。</p></div><button className="button primary save-top" type="submit" disabled={saving}><Icon name={dirty ? 'arrow' : 'check'} size={17} />{saving ? '保存中…' : '保存配置'}</button></div>
+    <div className="page-heading"><div><p className="eyebrow">语音设置</p><h1>模型连接</h1><p className="subtle">{primary ? '主站使用 Seed-Realtime。启智通话请从顶部链接进入。' : '设置所有账号的默认语音链路。单次试呼可在“语音通话”页切换。'}</p></div><button className="button primary save-top" type="submit" disabled={saving}><Icon name={dirty ? 'arrow' : 'check'} size={17} />{saving ? '保存中…' : '保存配置'}</button></div>
     <section className="config-section" aria-labelledby="pipeline-heading">
       <div className="section-heading"><span className="section-index">01</span><div><h2 id="pipeline-heading">处理链路</h2><p>两条链路共用知识库、销售手册、SOP 和线索。</p></div></div>
       <div className="form-content">
-        <label className="field"><span>默认处理链路</span>
+        {primary ? <div className="field"><span>主站语音链路</span><strong>火山 Seed-Realtime</strong><small>语速与底噪同步到启智页面。</small></div> : <label className="field"><span>默认处理链路</span>
           <select aria-label="处理链路" value={draft.voice.pipeline ?? 'local'} onChange={event => updateVoice('pipeline', event.target.value)}>
             {comparisonPipelines.map(id => <option key={id} value={id}>{pipelineLabels[id]}</option>)}
             {savedPipeline !== 'seed_realtime' && savedPipeline !== 'gpu' && <option value={savedPipeline}>{pipelineLabels[savedPipeline]}</option>}
           </select>
           <small>火山使用端到端语音模型。启智使用服务器配置的语音识别、文本模型和语音合成服务。</small>
-        </label>
+        </label>}
         <label className="field">
           <span>Seed-Realtime 音色</span>
           <select

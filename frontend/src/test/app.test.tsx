@@ -177,3 +177,21 @@ it('DeepSeek 语音不要求模型和音色，网页开始按钮可用', async (
   expect(await screen.findByRole('button', { name: '开始通话' })).toBeEnabled();
   expect(start).not.toHaveBeenCalled();
 });
+
+it('Seed 主站只在本页接入 Seed，选中 Seed 历史后转到启智对照', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, 'me').mockResolvedValue({ username: 'demo', site: 'seed' });
+  vi.spyOn(api, 'settings').mockResolvedValue({
+    ...fixtureSettings, voice: { ...fixtureSettings.voice, pipeline: 'seed_realtime' },
+  });
+  vi.spyOn(api, 'calls').mockResolvedValue([{
+    id: 'first', started_at: '2026-12-19T09:00:00Z', ended_at: '2026-12-19T09:01:00Z',
+    status: 'ended', account: 'demo', channel: 'browser', pipeline: 'seed_realtime',
+    message_count: 2, goal: '试呼', end_reason: 'user_hangup',
+  }]);
+  render(<App />);
+  expect(await screen.findByRole('link', { name: '启智 GPU 直连' })).toHaveAttribute('href', '/api/openi/launch');
+  expect(screen.queryByLabelText('本次链路')).toBeNull();
+  await user.selectOptions(await screen.findByLabelText('对照通话'), 'first');
+  expect(screen.getByRole('link', { name: '去启智对照' })).toHaveAttribute('href', '/api/openi/launch?compare_with=first');
+});

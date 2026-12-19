@@ -13,6 +13,7 @@ export function duration(start: string, end?: string | null, now = Date.now()): 
 }
 
 interface CallSetupProps {
+  primary?: boolean;
   settings: Settings;
   currentUser: string | null;
   controller: VoiceCallController;
@@ -24,11 +25,13 @@ const callTime = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
 });
 
-function CallSetup({ settings, currentUser, controller, onConfigure, again }: CallSetupProps & { again: boolean }) {
+function CallSetup({ primary, settings, currentUser, controller, onConfigure, again }: CallSetupProps & { again: boolean }) {
   const [pipeline, setPipeline] = useState<ComparisonPipeline>();
   const [history, setHistory] = useState<ComparisonSource[] | null>(null);
   const [historyError, setHistoryError] = useState(false);
-  const [sourceId, setSourceId] = useState('');
+  const [sourceId, setSourceId] = useState(() =>
+    primary && !again ? new URLSearchParams(location.search).get('compare_with') ?? '' : ''
+  );
 
   useEffect(() => {
     if (!currentUser) return;
@@ -54,36 +57,40 @@ function CallSetup({ settings, currentUser, controller, onConfigure, again }: Ca
 
   return <>
     <div className="call-options">
-      <label>本次链路
+      {!primary && <label>本次链路
         <select aria-label="本次链路" value={selected ?? ''} disabled={Boolean(source)}
           onChange={event => setPipeline(comparisonPipelines.find(id => id === event.target.value))}>
           <option value="">默认 · {defaultLabel}</option>
           {comparisonPipelines.map(id => <option key={id} value={id}>{pipelineLabels[id]}</option>)}
         </select>
-      </label>
+      </label>}
       <label>对照通话
-        <select aria-label="对照通话" value={sourceId} disabled={!history?.length}
+        <select aria-label="对照通话" value={sourceId} disabled={!history?.length && !sourceId}
           onChange={event => setSourceId(event.target.value)}>
           <option value="">{comparisonLabel}</option>
+          {sourceId && !source && <option value={sourceId}>{history ? '对照记录不可用' : '正在查找对照通话…'}</option>}
           {history?.map((call, index) => <option key={call.id} value={call.id}>
             {index === 0 ? '上一通 · ' : ''}{pipelineLabels[call.pipeline]} · {callTime.format(new Date(call.started_at))}
           </option>)}
         </select>
       </label>
       <small>{source ? <>
-        已切换链路，沿用原通话的知识库、SOP、话术、线索和开场白。
+        {primary && selected === 'gpu' ? '前往启智页面对照' : '已切换链路'}，沿用原通话的知识库、SOP、话术、线索和开场白。
         优惠按原通话的资料日期{source.knowledge_date && `（${source.knowledge_date}）`}判断是否有效。
-      </> : '本次选择不影响默认设置。对照时自动切换链路。'}</small>
+      </> : primary && sourceId ? '未找到时请刷新或重新选择。'
+        : primary ? '主站使用 Seed。选择一通 Seed 记录可前往启智对照。' : '本次选择不影响默认设置。对照时自动切换链路。'}</small>
     </div>
-    <button className="button primary start-call" disabled={!hasConfig}
+    {primary && source && selected === 'gpu' ?
+      <a className="button primary start-call" href={'/api/openi/launch?compare_with=' + encodeURIComponent(source.id)}>去启智对照 <Icon name="arrow" size={16} /></a> :
+    <button className="button primary start-call" disabled={!hasConfig || !!sourceId && !source}
       onClick={() => void controller.start(selected ? { pipeline: selected, compare_with: source?.id } : undefined)}>
       <Icon name="phone" size={18} />{source ? '开始对照通话' : again ? '再次通话' : '开始通话'}
-    </button>
+    </button>}
     {!hasConfig && <button className="text-button complete-config" onClick={onConfigure}>先完成资料与模型配置<Icon name="arrow" size={13} /></button>}
   </>;
 }
 
-export function CallPage({ settings, currentUser, voice, controller, onConfigure }: CallSetupProps & { voice: VoiceSnapshot }) {
+export function CallPage({ primary, settings, currentUser, voice, controller, onConfigure }: CallSetupProps & { voice: VoiceSnapshot }) {
   const [now, setNow] = useState(Date.now());
   const running = !['idle', 'ended'].includes(voice.state);
   const connected = !['idle', 'ended', 'connecting', 'ending'].includes(voice.state);
@@ -98,16 +105,16 @@ export function CallPage({ settings, currentUser, voice, controller, onConfigure
   }, [running]);
 
   return <div className="call-page">
-    <div className="page-heading"><div><p className="eyebrow">语音通话</p><h1>开始一次对话</h1><p className="subtle">AI 会先开口。你说话时，它会停下来倾听。</p></div><button className="button secondary" onClick={onConfigure}><Icon name="settings" size={16} />对话模式</button></div>
+    <div className="page-heading"><div><p className="eyebrow">语音通话</p><h1>{primary ? 'Seed-Realtime' : '开始一次对话'}</h1><p className="subtle">AI 会先开口。你说话时，它会停下来倾听。</p></div><button className="button secondary" onClick={onConfigure}><Icon name="settings" size={16} />对话模式</button></div>
     <div className="call-layout"><section className="call-surface" aria-label="通话控制">
       <div className="call-meta"><span className="call-mode"><span className={`status-dot ${voice.error ? 'offline' : ''}`} />
-        {voice.call ? <span>{!running && '上一通 · '}{pipelineLabels[snapshot.voice.pipeline ?? 'local']}{voice.call.compare_with && ` · 对照 #${voice.call.compare_with.slice(0, 8)}`}</span> : '浏览器语音'}
+        {voice.call ? <span>{!running && '上一通 · '}{pipelineLabels[snapshot.voice.pipeline ?? 'local']}{voice.call.compare_with && ` · 对照 #${voice.call.compare_with.slice(0, 8)}`}</span> : primary ? '字节 Seed-Realtime · 主站' : '浏览器语音'}
       </span><time className="call-time">{voice.call ? duration(voice.call.started_at, voice.call.ended_at, now) : '00:00'}</time></div>
       <div className={`voice-orb ${connected ? 'connected' : ''} ${voice.state === 'speaking' ? 'speaking' : ''}`} style={{ '--voice-level': Math.max(0, Math.min(1, level)) } as CSSProperties}><div className="orb-halo" /><div className="orb-core"><span /><span /><span /><span /><span /></div></div>
       <div className="voice-status" role="status"><h2>{voice.userSpeaking ? '正在听你说' : voice.muted && connected ? '麦克风已静音' : stateLabels[voice.state]}</h2><p>{voice.state === 'idle' ? '戴上耳机，让声音更清晰' : voice.state === 'connecting' ? '等待麦克风授权并建立连接' : voice.state === 'thinking' ? 'AI 正在组织回答' : voice.state === 'recognizing' ? '正在识别你刚才说的话' : voice.state === 'speaking' ? '随时开口，打断当前回答' : voice.state === 'ended' ? '文字记录保存在本机' : voice.muted ? '点击下方按钮继续说话' : '自然地说话就好'}</p></div>
       {voice.audioBlocked && <div className="audio-prompt"><p>浏览器暂停了声音播放。</p><button className="text-button" onClick={() => void controller.resumeAudio()}>点击播放声音</button></div>}
       {voice.error && <p className="call-error" role="alert">{voice.error}</p>}
-      {!running ? <CallSetup settings={settings} currentUser={currentUser} controller={controller} onConfigure={onConfigure} again={voice.state === 'ended'} /> : <div className="call-controls"><button className={`control-button ${voice.muted ? 'muted' : ''}`} disabled={!connected} onClick={controller.toggleMute} aria-label={voice.muted ? '取消麦克风静音' : '麦克风静音'} aria-pressed={voice.muted}><Icon name={voice.muted ? 'muted' : 'mic'} size={23} /><span>{voice.muted ? '取消静音' : '静音'}</span></button><button className="control-button end-call" disabled={voice.state === 'ending'} onClick={() => void controller.end()} aria-label="挂断通话"><Icon name="end" size={23} /><span>挂断</span></button></div>}
+      {!running ? <CallSetup key={primary ? 'seed' : 'default'} primary={primary} settings={settings} currentUser={currentUser} controller={controller} onConfigure={onConfigure} again={voice.state === 'ended'} /> : <div className="call-controls"><button className={`control-button ${voice.muted ? 'muted' : ''}`} disabled={!connected} onClick={controller.toggleMute} aria-label={voice.muted ? '取消麦克风静音' : '麦克风静音'} aria-pressed={voice.muted}><Icon name={voice.muted ? 'muted' : 'mic'} size={23} /><span>{voice.muted ? '取消静音' : '静音'}</span></button><button className="control-button end-call" disabled={voice.state === 'ending'} onClick={() => void controller.end()} aria-label="挂断通话"><Icon name="end" size={23} /><span>挂断</span></button></div>}
       <div className="level-monitor" aria-label="音量反馈"><span>{voice.state === 'speaking' ? 'AI 音量' : '麦克风'}</span><div className="level-track"><i style={{ width: `${level * 100}%` }} /></div><span>{Math.round(level * 100)}%</span></div>
     </section><TranscriptPanel transcript={voice.transcript} latencies={voice.latencies} /></div>
     <div className="call-goal"><span>{conversationMode(snapshot) === 'sales' ? '本次目标' : '本次模式'}</span><p>{goal}</p>{running && <small>使用通话开始时的配置</small>}</div>

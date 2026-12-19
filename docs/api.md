@@ -4,6 +4,7 @@
 
 | 方法 | 路径 | 行为 |
 | --- | --- | --- |
+| GET | `/openi/launch` | Seed 主站的启智入口。可带 `compare_with`，成功返回 303，未开分站返回 404，服务未就绪返回 503 |
 | GET | `/health` | 返回 `{ "status": "ok" }` |
 | GET | `/settings` | 返回咨询／销售、模型、语音与电话配置，凭据只返回是否设置 |
 | PUT | `/settings` | 保存完整配置，返回脱敏后的配置 |
@@ -49,7 +50,9 @@ API 根地址必须使用 HTTP / HTTPS、有效端口，不包含 URL 凭据、�
 
 ## 浏览器对照试呼
 
-`POST /api/calls` 空请求沿用全局设置。传 `{"pipeline":"gpu"}` 或 `{"pipeline":"seed_realtime"}` 只影响本通。结束后传 `{"compare_with":"原通话 ID"}` 自动换到另一路，也可明确指定 `pipeline`。服务端复用原通话的业务快照、语音参数、线索、开场和政策日期，不复制历史消息。密钥、模型端点、分类服务地址和电话配置取当前环境。全局配置、企微回复和其他已接通会话保持不变。
+启用 `LLMAUTOTEL_SEED_PRIMARY=1` 后，`GET /api/me` 增加 `site: "seed"`。主站的 `POST /api/calls` 只接受 Seed 链路，旧页面请求 GPU 返回 409。保存其他默认链路返回 422。选取一通 Seed 记录时，导航至 `GET /api/openi/launch?compare_with=原通话ID`。选取一通启智记录时，主站用 `POST /api/calls` 提交该 `compare_with`。进入 GPU 页面不会建立通话，开始时再校验同一账号的记录。只有最终的通话配置能传到 GPU 模型进程。不要记录或分享跳转地址中的一次性凭证。
+
+普通单站的 `POST /api/calls` 空请求沿用全局设置。传 `{"pipeline":"gpu"}` 或 `{"pipeline":"seed_realtime"}` 只影响本通。结束后传 `{"compare_with":"原通话 ID"}` 自动换到另一路，也可明确指定 `pipeline`。服务端复用原通话的业务快照、语音参数、线索、开场和政策日期，不复制历史消息。密钥、模型端点、分类服务地址和电话配置取当前环境。全局配置、企微回复和其他已接通会话保持不变。
 
 `GET /api/calls` 的摘要包含 `pipeline`、`can_compare`、`compare_with`、`knowledge_date`。选取时同时检查当前账号、已结束的浏览器通话和完整快照。跨账号或找不到来源返回 404，通话未正常结束或 GPU 已占用返回 409。资料不完整、配置无效或对照时另传 `lead` 返回 422。历史记录保留原样。
 

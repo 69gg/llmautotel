@@ -339,3 +339,23 @@ async def test_native_calls_share_gpu_slot_and_keep_business_llm(
         assert (await manager.start(pipeline="seed_realtime"))["call"]["channel"] == "browser"
     finally:
         await manager.close()
+
+
+def test_seed_primary_handoff_preserves_login_and_blocks_old_relay(
+    tmp_path: Path, gpu_config: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    socket = AsyncMock()
+    socket.recv.side_effect = [json.dumps({"type": "ticket", "ticket": "one-time"}), "{}"]
+    monkeypatch.setattr("llmautotel.openi_page.connect", AsyncMock(return_value=socket))
+    with TestClient(create_app(RuntimeConfig(data_dir=tmp_path, seed_primary=True))) as client:
+        client.headers["X-Auth-User"] = "tester"
+        assert client.get("/api/me").json() == {"username": "tester", "site": "seed"}
+        config = settings()
+        assert client.put("/api/settings", json=config.private()).status_code == 200
+        config.voice.pipeline = "gpu"
+        assert client.put("/api/settings", json=config.private()).status_code == 422
+        assert client.post("/api/calls", json={"pipeline": "gpu"}).status_code == 409
+        reply = client.get("/api/openi/launch", follow_redirects=False)
+        assert reply.status_code == 303
+        assert reply.headers["location"] == "https://gpu.example/ui/#one-time"
+        assert client.get("/api/calls").json() == []
