@@ -172,6 +172,8 @@ class CompatibleSTTService(OpenAISTTService):
 class CompatibleLLMService(OpenAILLMService):
     """Use the official streaming LLM service with zero retries and safe errors."""
 
+    closing: str = ""
+
     def __init__(
         self, settings: LLMSettings, *, http_client: httpx2.AsyncClient | None = None
     ) -> None:

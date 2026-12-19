@@ -26,6 +26,7 @@ from llmautotel.providers import (
     CompatibleTTSService,
     ProviderServices,
 )
+from llmautotel.sales_turn import sales_closing
 from llmautotel.telephony.base import MediaCallbacks
 from llmautotel.telephony.transport import PhoneTransport
 from llmautotel.voice import VoiceCallbacks, VoiceSession, realtime_prompt
@@ -81,8 +82,25 @@ def local_services(settings: AppSettings, backend: Any) -> ProviderServices:
             if isinstance(params.get("tool_choice"), (dict, str)):
                 body["tool_choice"] = params["tool_choice"]
 
+            self.closing = ""
+            if settings.conversation.mode == "sales":
+                lines = [
+                    m["content"]
+                    for m in body["messages"]
+                    if m.get("role") == "user" and isinstance(m.get("content"), str)
+                ]
+                self.closing = sales_closing(lines, settings.knowledge.store)
+
+            async def responses() -> AsyncIterator[dict[str, Any]]:
+                if self.closing:
+                    yield {"content": self.closing}
+                    yield {"_finish": "stop"}
+                else:
+                    async for delta in bridge(lambda stop: backend.chat(body, stop)):
+                        yield delta
+
             async def chunks() -> AsyncIterator[ChatCompletionChunk]:
-                async for delta in bridge(lambda stop: backend.chat(body, stop)):
+                async for delta in responses():
                     finish = delta.get("_finish")
                     yield ChatCompletionChunk(
                         id="chatcmpl-local",
@@ -299,6 +317,8 @@ def attach_realtime(app: FastAPI, config: dict[str, Any], backend: Any) -> None:
 
                 async def run() -> str:
                     reason = await session.run()
+                    if link is not None:
+                        link.reason = reason
                     await driver.send({"type": "ended", "reason": reason})
                     await websocket.close()
                     return reason

@@ -451,3 +451,23 @@ def test_browser_ticket_binds_direct_media_to_one_origin_and_one_call(
         with client.websocket_connect("/ui/voice", headers={"origin": origin}) as reused:
             reused.send_json(ticket)
             assert reused.receive_json()["type"] == "error"
+
+
+async def test_local_llm_closes_repeated_refusal_without_calling_model() -> None:
+    settings, _ = configuration()
+    settings.conversation.mode = "sales"
+    services = local_services(settings, object())
+    try:
+        context = LLMContext(
+            [
+                {"role": "user", "content": "最近没打算买车"},
+                {"role": "assistant", "content": "近期有置换活动，需要了解吗？"},
+                {"role": "user", "content": "不了，真没打算"},
+            ]
+        )
+        stream = await services.llm.get_chat_completions(context)
+        assert [c.choices[0].delta.content async for c in stream] == [services.llm.closing, None]
+        assert services.llm.closing
+        await stream.close()
+    finally:
+        await services.aclose()

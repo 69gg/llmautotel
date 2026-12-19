@@ -291,3 +291,30 @@ async def test_audio_is_buffered_while_seed_session_restarts() -> None:
     await adapter.send_audio(b"x" * 640)
     assert bytes(adapter._restart_audio) == b"x" * 640
     assert adapter.socket.sent == []
+
+
+async def test_seed_stops_model_sales_and_waits_for_goodbye_playback() -> None:
+    adapter = session()
+    adapter.input.push_frame = AsyncMock()
+    adapter.send = AsyncMock()
+    await adapter.handle_event({"type": "response.created", "question_id": "running"})
+    await adapter.handle_event(
+        {"type": f"{ASR}.completed", "item_id": "running", "transcript": "不要再联系"}
+    )
+    assert adapter.closing
+    adapter.send.assert_awaited_once_with(
+        {"type": "speech_text_buffer.commit", "text": adapter.closing}
+    )
+    start = {"type": "response.output_audio.started", "question_id": "running"}
+    pcm = {"type": "response.output_audio.delta", "delta": "AQI="}
+    await adapter.handle_event(start)
+    await adapter.handle_event(pcm)
+    assert not adapter.audio_started
+    await adapter.handle_event({**start, "question_id": "end", "tts_type": "chat_tts_text"})
+    await adapter.handle_event(pcm)
+    await adapter.handle_event({"type": "response.output_audio.done", "question_id": "end"})
+    await adapter.played("end", adapter.generation - 1)
+    assert adapter.reason is None
+    await adapter.played("end", adapter.generation)
+    assert adapter.reason == "ai_hangup"
+    assert adapter.history[-1] == ("assistant", adapter.closing)

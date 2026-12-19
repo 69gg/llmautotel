@@ -60,7 +60,10 @@ def remote_snapshot(settings: AppSettings) -> dict[str, Any]:
             "conversation": True,
             settings.conversation.mode: {"opening"},
             # 性别结果生效时，进度提取需要与业务服务器相同的车型名称。
-            "knowledge": {"models": {"__all__": {"name"}}},
+            "knowledge": {
+                "models": {"__all__": {"name"}},
+                "store": {"store_name", "dealer_name", "phone"},
+            },
             "asr": {"model", "timeout_seconds"},
             "llm": {"model", "timeout_seconds"},
             "tts": {"model", "timeout_seconds", "voice", "sample_rate", "instructions"},
@@ -243,6 +246,16 @@ class RemoteVoiceSession:
         self._pending_gender = ""
         await self.send({"type": "customer_gender", "gender": gender})
 
+    async def finish(self, reason: str) -> None:
+        if self.reason is not None:
+            return
+        self.reason = reason
+        if reason == "ai_hangup":
+            await self.callbacks.on_state("ending")
+        await self.emit({"type": "call-ended", "reason": reason})
+        if self.worker is not None:
+            await self.worker.queue_frame(EndFrame(reason=reason))
+
     async def fail(self, message: str) -> None:
         if self.reason is not None:
             return
@@ -286,12 +299,7 @@ class RemoteVoiceSession:
                 elif kind == "usage":
                     await self.emit_usage(event.get("usage"))
                 elif kind == "ended":
-                    self.reason = event["reason"]
-                    if self.worker is not None:
-                        await self.worker.rtvi.send_server_message(
-                            {"type": "call-ended", "reason": self.reason}
-                        )
-                        await self.worker.queue_frame(EndFrame(reason=self.reason))
+                    await self.finish(event["reason"])
                     return
                 elif kind == "error":
                     await self.fail(event["message"])

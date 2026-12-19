@@ -21,6 +21,7 @@ class BrowserLink(GenderServiceClient):
 
     def __init__(self, control: WebSocket, origin: str) -> None:
         self.control = control
+        self.reason = "user_hangup"
         self.origin = origin
         self.claimed = asyncio.Event()
         self.started: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
@@ -117,7 +118,7 @@ def attach_browser(
         finally:
             if link is not None:
                 with suppress(RuntimeError, WebSocketDisconnect):
-                    await link.control.send_json({"type": "ended", "reason": "user_hangup"})
+                    await link.control.send_json({"type": "ended", "reason": link.reason})
             with suppress(RuntimeError, WebSocketDisconnect):
                 await socket.close()
 

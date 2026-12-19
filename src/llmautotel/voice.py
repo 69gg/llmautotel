@@ -504,6 +504,13 @@ class VoiceSession:
                     "assistant", message.content, message.interrupted, message.timestamp
                 )
                 self._dialogue.observe("assistant", message.content)
+                if (
+                    self._services
+                    and not message.interrupted
+                    and message.content.strip()
+                    and message.content.strip() == self._services.llm.closing
+                ):
+                    await self._hang_up_after_goodbye()
 
             @speaking.event_handler("on_speech_event")
             async def on_speech_event(observer: SpeakingObserver, event: SpeechEvent) -> None:

@@ -17,6 +17,7 @@ from llmautotel.dialogue import DialogueManager
 from llmautotel.gender import gender_note
 from llmautotel.models import AppSettings, LatencyPart, TurnLatency
 from llmautotel.remote_voice import RemoteVoiceSession
+from llmautotel.sales_turn import sales_closing
 from llmautotel.voice import VoiceCallbacks, realtime_prompt
 
 if TYPE_CHECKING:
@@ -63,6 +64,8 @@ class SeedRealtimeSession(RemoteVoiceSession):
         self.reply_parts: list[str] = []
         self.audio_started = False
         self.opening = ""
+        self.closing = ""
+        self._closing_timeout: asyncio.TimerHandle | None = None
         self.latency_sequence = 0
         self.opening_at: float | None = None
         self.response_at: float | None = None
@@ -145,6 +148,7 @@ class SeedRealtimeSession(RemoteVoiceSession):
         return (
             not self._restarting
             and not self.opening
+            and not self.closing
             and not self._response_active
             and not self.audio_started
             and not self.pending_replies
@@ -254,7 +258,7 @@ class SeedRealtimeSession(RemoteVoiceSession):
             self._restart_task = None
 
     async def send_audio(self, audio: bytes) -> None:
-        if self.reason is not None:
+        if self.reason is not None or self.closing:
             return
         if self._restarting:
             # 重连期间先缓冲客户音频，新会话就绪后补发，避免丢话。
@@ -302,6 +306,9 @@ class SeedRealtimeSession(RemoteVoiceSession):
             return
         if (reply := self.pending_replies.pop(marker, None)) is not None:
             await self.message("assistant", reply)
+            if self.closing:
+                await self.finish("ai_hangup")
+                return
             if not self.pending_replies and not self.audio_started:
                 await self.state("listening")
                 self._maybe_restart()
@@ -324,7 +331,27 @@ class SeedRealtimeSession(RemoteVoiceSession):
         await self.state("listening")
         self._maybe_restart()
 
+    async def _close_sale(self, text: str) -> None:
+        self.closing = text
+        await self.interrupt()
+        # 复用开场的固定语音合成，屏蔽同轮自动生成的销售回复。
+        self._closing_timeout = asyncio.get_running_loop().call_later(
+            self.settings.tts.timeout_seconds,
+            lambda: asyncio.create_task(self.finish("ai_hangup")),
+        )
+        await self.send({"type": "speech_text_buffer.commit", "text": text})
+
+    def _clear_timer(self) -> None:
+        if self._closing_timeout:
+            self._closing_timeout.cancel()
+            self._closing_timeout = None
+
+    async def finish(self, reason: str) -> None:
+        self._clear_timer()
+        await super().finish(reason)
+
     async def stop(self, reason: str = "user_hangup") -> None:
+        self._clear_timer()
         task = self._restart_task
         self._restart_task = None
         if task is not None:
@@ -383,6 +410,18 @@ class SeedRealtimeSession(RemoteVoiceSession):
         received_at = perf_counter()
         kind = event["type"]
         question = event.get("question_id")
+        if self.reason is not None:
+            return
+        if self.closing:
+            if kind == "response.output_audio.started":
+                if event.get("tts_type") != "chat_tts_text":
+                    self.audio_response = None
+                    return
+                self._clear_timer()
+                self.active_response = question
+                self.reply_parts = [self.closing]
+            elif kind not in ("response.output_audio.delta", "response.output_audio.done"):
+                return
         if kind == "response.created":
             self.active_response = question
             self._response_active = True
@@ -400,13 +439,19 @@ class SeedRealtimeSession(RemoteVoiceSession):
             self.asr_started_at = received_at
             self.asr_completed_at = None
         elif kind == f"{ASR}.completed":
-            if (
-                self.asr_item
-                and event.get("item_id") == self.asr_item
-                and self.asr_completed_at is None
-            ):
-                self.asr_completed_at = received_at
-            await self.message("user", event.get("transcript") or event.get("text") or "")
+            item = event.get("item_id")
+            if item and self.asr_item == item and self.asr_completed_at is not None:
+                return
+            if item and item != self.asr_item:
+                self.asr_item = item
+                self.asr_started_at = None
+            self.asr_completed_at = received_at
+            text = event.get("transcript") or event.get("text") or ""
+            await self.message("user", text)
+            if text.strip() and self.settings.conversation.mode == "sales":
+                lines = [line for role, line in self.history if role == "user"]
+                if closing := sales_closing(lines, self.settings.knowledge.store):
+                    await self._close_sale(closing)
         elif kind == "response.output_audio.started":
             if self.opening and event.get("tts_type") == "chat_tts_text":
                 # 固定开场的合成事件使用自己的 question_id。
