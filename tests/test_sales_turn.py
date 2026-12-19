@@ -64,6 +64,13 @@ def test_neither_ban_nor_end(text: str) -> None:
     assert not sales_closing([text], StoreInfo())
 
 
+def test_spoken_complaint_number_and_competitor_purchase() -> None:
+    assert requests_no_contact("你们再打我电话，我就一万二千三百一十五投诉你们骚扰！")
+    assert not requests_no_contact("麻烦再打一次售后电话问问我的投诉进度")
+    profile = extract_profile([{"role": "user", "text": CASES["D2"][0]}])
+    assert profile.do_not_call and profile.confirmed_value("purchase_plan") == "already_bought"
+
+
 def test_dnc_survives_purchase_and_disabled_schedule() -> None:
     profile = extract_profile([{"role": "user", "text": "已经买完车了，请把我的号码删掉"}])
     assert profile.do_not_call
