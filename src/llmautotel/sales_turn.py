@@ -18,6 +18,11 @@ _ACK = re.compile(r"(?:嗯|哦|啊|都行吧?|行吧?|好吧?)+$")
 _QUESTION = re.compile(r"多少|怎么|什么|哪[款个里]|能不能|还想|再问|想问|别挂|不要挂|吗|么")
 
 
+def played_closing(expected: str, spoken: str) -> bool:
+    """分句合成会附加空白，只接受完整的告别。"""
+    return bool(expected) and "".join(expected.split()) == "".join(spoken.split())
+
+
 def sales_closing(lines: list[str], store: StoreInfo) -> str:
     """返回一句待播放的告别。空字符串让语音模型按原流程回答。"""
     turns = [re.sub(r"[\s，。！、？,…!?~.]", "", s) for s in lines if s.strip()]

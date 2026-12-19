@@ -417,6 +417,7 @@ async def phone_voice(
     *,
     auto_answer: bool = True,
     opening: str = "您好，考虑了解我们的产品吗？",
+    realtime: bool = False,
 ) -> RunningPhoneVoice:
     drivers: list[ControlledDriver] = []
 
@@ -433,7 +434,13 @@ async def phone_voice(
     settings.sales.goal = "让用户考虑预约演示"
     settings.sales.product_info = "产品可以整理客户资料。"
     settings.sales.opening = opening
-    session = VoiceSession(None, settings, recorder.callbacks(), transport=transport)
+    session = VoiceSession(
+        None,
+        settings,
+        recorder.callbacks(),
+        transport=transport,
+        realtime_instructions="电话销售测试" if realtime else None,
+    )
     task = asyncio.create_task(session.run())
     await asyncio.wait_for(drivers[0].started.wait(), timeout=3)
     return RunningPhoneVoice(session, task, transport, drivers[0], recorder)
@@ -657,3 +664,31 @@ async def test_cleanup_failure_is_visible_and_still_closes_driver(
         assert running.recorder.errors == ["电话清理未获确认，请检查电话服务器是否存在遗留通道。"]
     finally:
         await running.close()
+
+
+async def test_gpu_fixed_goodbye_waits_for_all_played_clauses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from experiments.openi_latency.realtime_service import local_services
+    from llmautotel.sales_turn import played_closing
+
+    settings = AppSettings()
+    settings.conversation.mode = "sales"
+    local = local_services(settings, object())
+    services = SDKServices(Passthrough(), local.llm, ControlledTTS())
+    running = await phone_voice(monkeypatch, services, realtime=True)
+    try:
+        await wait_messages(running.recorder, 1)
+        running.driver.waiting.clear()
+        running.driver.played.clear()
+        await running.user("我在开车呢")
+        await asyncio.wait_for(running.driver.waiting.wait(), timeout=3)
+        assert not running.task.done()
+        running.driver.played.set()
+        assert await asyncio.wait_for(running.task, timeout=4) == "ai_hangup"
+        assert played_closing(local.llm.closing, running.recorder.messages[-1].text)
+        assert not played_closing(local.llm.closing, services.tts.requests[1])
+    finally:
+        await running.close()
+        await local.stt.aclose()
+        await local.tts.aclose()

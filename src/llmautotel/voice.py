@@ -53,6 +53,7 @@ from llmautotel.models import AppSettings, TokenUsage, TurnLatency
 from llmautotel.playback import SpeechPlaybackSpeed
 from llmautotel.prompts import consultation_system_prompt, sales_system_prompt
 from llmautotel.providers import ProviderServices, create_services
+from llmautotel.sales_turn import played_closing
 from llmautotel.speech import FirstClauseTextAggregator, SpeechTextGuard
 
 if TYPE_CHECKING:
@@ -507,8 +508,8 @@ class VoiceSession:
                 if (
                     self._services
                     and not message.interrupted
-                    and message.content.strip()
-                    and message.content.strip() == self._services.llm.closing
+                    and self._realtime_instructions is not None
+                    and played_closing(self._services.llm.closing, message.content)
                 ):
                     await self._hang_up_after_goodbye()
 

@@ -24,7 +24,7 @@ from llmautotel.lead import LeadInfo, fallback_opening
 from llmautotel.models import AppSettings
 from llmautotel.openi import OpenIVoice
 from llmautotel.remote_voice import remote_snapshot
-from llmautotel.sales_turn import sales_closing
+from llmautotel.sales_turn import played_closing, sales_closing
 from llmautotel.seed_realtime import MODEL, SeedRealtimeSession
 from llmautotel.voice import VoiceCallbacks, realtime_prompt
 
@@ -272,8 +272,9 @@ async def run_target(
                         if (
                             not isinstance(socket, ReplaySeed)
                             and settings.conversation.mode == "sales"
-                            and turn["reply"]
-                            and sales_closing(heard, settings.knowledge.store) == turn["reply"]
+                            and played_closing(
+                                sales_closing(heard, settings.knowledge.store), turn["reply"]
+                            )
                         ):
                             # 等待实际结束事件，不能从告别措辞推断已挂断。
                             try:
