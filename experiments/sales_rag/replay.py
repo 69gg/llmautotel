@@ -30,6 +30,7 @@ from llmautotel.voice import VoiceCallbacks, realtime_prompt
 
 Record = dict[str, Any]
 FRAME = SeedRealtimeSession.packet_bytes
+IDLE_SECONDS = 12
 
 
 def encode(value: object) -> str:
@@ -182,9 +183,22 @@ async def read_reply(socket: ClientConnection, turn: Record) -> None:
 async def play(socket: ClientConnection, target: str, pcm: bytes, turn: Record) -> None:
     turn.update(asr=[], reply="", audio_bytes=0, interruptions=0)
     task = asyncio.create_task(stream(socket, target, pcm, turn)) if pcm else None
+    reply = asyncio.create_task(read_reply(socket, turn))
     try:
         async with asyncio.timeout(45 + len(pcm) / 32000):
-            await read_reply(socket, turn)
+            if task:
+                finished, _ = await asyncio.wait(
+                    (reply, task),
+                    timeout=IDLE_SECONDS + 0.2 + len(pcm) / 32000,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if task in finished:
+                    await task
+                if not finished and not (turn["reply"] or turn["audio_bytes"] or turn["asr"]):
+                    # 没有触发有效回合时，保留原会话，让后续录音有机会继续。
+                    turn["error"] = "no_reply"
+                    return
+            await reply
         if pcm and "stop" not in turn:
             turn["error"] = "early_response"
             while "stop" not in turn:
@@ -194,9 +208,10 @@ async def play(socket: ClientConnection, target: str, pcm: bytes, turn: Record) 
         if "first" not in turn:
             turn["error"] = "silent"
     finally:
-        if task:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        jobs = [reply, task] if task else [reply]
+        for job in jobs:
+            job.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
         first, stop = turn.pop("first", None), turn.pop("stop", None)
         if first and stop:
             turn["first_ms"] = round((first - stop) * 1000)

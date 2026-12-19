@@ -135,3 +135,24 @@ async def test_seed_replay_uses_final_text_without_duplicating_deltas() -> None:
     await read_reply(socket, turn)
     assert turn["asr"] == ["再见"] and turn["reply"] == "祝您愉快"
     assert turn["audio_bytes"] == 32 and "first" not in turn
+
+
+async def test_unanswered_utterance_keeps_socket_for_the_next_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    from experiments.sales_rag import replay
+
+    socket = AsyncMock()
+    monkeypatch.setattr(replay, "IDLE_SECONDS", 0.05)
+
+    async def silent(connection: AsyncMock, turn: Record) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(replay, "read_reply", silent)
+    first: Record = {}
+    await replay.play(socket, "gpu", bytes(replay.FRAME), first)
+    assert first["error"] == "no_reply"
+    socket.close.assert_not_called()
+    assert socket.send.await_count >= 11
