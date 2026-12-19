@@ -462,6 +462,7 @@ def create_app(config: dict[str, Any], backend: Any) -> FastAPI:
         if isinstance(backend, ModelAPI):
             catalog["inference"] = {
                 "cuda_graph": backend.decoder is not None,
+                "grouped_decode": bool(backend.decoder and backend.decoder.grouped),
                 "prefix_tokens": len(backend.prefix.ids),
                 "prefix_hits": backend.prefix.hits,
                 "prefix_builds": backend.prefix.builds,

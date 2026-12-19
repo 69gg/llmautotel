@@ -3,7 +3,14 @@
 from types import SimpleNamespace
 from typing import Any
 
-from experiments.openi_latency.qwen_inference import GreedyGraph, SystemPrefix, capture_decoder
+import pytest
+
+from experiments.openi_latency.qwen_inference import (
+    GreedyGraph,
+    SystemPrefix,
+    capture_decoder,
+    grouped_decode,
+)
 
 
 def test_prefix_reuses_only_identical_system_tokens_and_isolates_state() -> None:
@@ -64,3 +71,18 @@ def test_decoder_obeys_eos_limit_and_interruption() -> None:
     assert list(stream) == [] and decoder.value == 1
     assert capture_decoder(None, {}) is None
     assert capture_decoder(None, {"service_llm_cuda_graph": True}) is None
+
+
+def test_grouped_single_token_matches_repeated_kv_with_mask() -> None:
+    torch = pytest.importorskip("torch")
+    module = SimpleNamespace(training=False, num_key_value_groups=4)
+    query = torch.randn(1, 8, 1, 16)
+    key, value = torch.randn(2, 1, 2, 13, 16)
+    mask = (torch.arange(13) < 7).view(1, 1, 1, -1)
+    expected = torch.nn.functional.scaled_dot_product_attention(
+        query, key.repeat_interleave(4, 1), value.repeat_interleave(4, 1), mask
+    )
+    actual, _ = grouped_decode(module, query, key, value, mask, scaling=0.25)
+    torch.testing.assert_close(actual, expected.transpose(1, 2))
+    with pytest.raises(ValueError, match="single_token"):
+        grouped_decode(module, query.expand(-1, -1, 2, -1), key, value, mask, scaling=0.25)
