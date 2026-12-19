@@ -111,7 +111,13 @@ def attach_browser(
                     {"type": "error", "message": setup.get("message", "启动失败")}
                 )
                 return
-            await socket.send_json({"type": "ready", "call_id": setup["call_id"]})
+            await socket.send_json(
+                {
+                    "type": "ready",
+                    "call_id": setup["call_id"],
+                    "tts_model": setup["settings"]["tts"]["model"],
+                }
+            )
             link.call = asyncio.create_task(serve(socket, link, setup))
             await link.call
         except (TimeoutError, RuntimeError, WebSocketDisconnect, ValueError):

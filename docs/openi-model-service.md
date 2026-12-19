@@ -18,6 +18,8 @@
 
 通过鉴权的 `/v1/models` 查看 `inference.voxcpm` 和可用模型列表。只有完成预热的引擎才可调用。HTTP 合成请求通过 `model` 选择，启智网页和实时通话通过业务机 `openi.json` 的 `service_tts_model` 选择。使用 `OpenBMB/VoxCPM1.5` 前先核对模型目录并试音，改回原模型名即可切回。两者共享合成锁、首音优先级和打断机制。不可用时明确拒绝该模型，基础服务仍可用。`/health` 始终列出基础模型，`inference.last_tts` 记录最近出声的模型及首块 PCM 时间。
 
+直连网页从每次通话的 `ready.tts_model` 读取所选模型。旧协议未提供该字段时只显示识别和文本模型，不推测语音引擎。更新显示需要同时发布 `browser_site.py` 和 `browser_dist`。
+
 ## Qwen3.5 推理加速
 
 部署时将 `qwen_inference.py` 和 `hybrid_api.py` 一起同步。私有 `settings.run.json` 中的 `service_llm_prefix_min_tokens` 设为 512 时，GPU 在内存中保留一份系统指令快照，设为 0 或省略即可关闭。完整模板仍受输入长度限制。启智实时通话只复用业务端下发的原始指令，逐 token 校验后复制各层状态，单独计算动态提示和对话历史。工具请求跳过复用。鉴权访问 `GET /v1/models` 的 `inference` 可查看缓存长度、命中和构建次数。

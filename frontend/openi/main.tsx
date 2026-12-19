@@ -20,6 +20,7 @@ function OpenI({ primary, llm }: { primary: string; llm: string }) {
   const [error, setError] = useState('');
   const [muted, setMuted] = useState(false);
   const [id, setId] = useState('');
+  const [tts, setTts] = useState('');
   const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
   const [latencies, setLatencies] = useState<TurnLatency[]>([]);
   const [started, setStarted] = useState('');
@@ -43,6 +44,7 @@ function OpenI({ primary, llm }: { primary: string; llm: string }) {
     switch (event.type) {
       case 'ready':
         setId(event.call_id);
+        setTts(event.tts_model?.split('/').at(-1) ?? '');
         setStarted(new Date().toISOString());
         setNow(Date.now());
         setState('listening');
@@ -82,7 +84,7 @@ function OpenI({ primary, llm }: { primary: string; llm: string }) {
           <div className={'voice-orb ' + (running ? 'connected ' : '') + state} style={{ '--voice-level': state === 'speaking' ? 1 : 0 } as CSSProperties}>
             <div className="orb-halo" /><div className="orb-core"><span /><span /><span /><span /><span /></div>
           </div>
-          <div className="voice-status" role="status"><h2>{labels[state]}</h2><p>{muted && running ? '麦克风已静音' : `SenseVoice · ${llm} · Qwen3-TTS`}</p></div>
+          <div className="voice-status" role="status"><h2>{labels[state]}</h2><p>{muted && running ? '麦克风已静音' : ['SenseVoice', llm, tts].filter(Boolean).join(' · ')}</p></div>
           {error && <p role="alert" className="call-error">{error}</p>}
           {running ? <div className="call-controls">
             <button className="control-button" disabled={!id} onClick={() => { audio.current?.mute(!muted); setMuted(!muted); }}><Icon name={muted ? 'muted' : 'mic'} /><span>{muted ? '取消静音' : '静音'}</span></button>

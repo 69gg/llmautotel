@@ -1,7 +1,7 @@
 import type { TranscriptEntry, TurnLatency } from '../src/types';
 
 export type GPUEvent =
-  | { type: 'ready'; call_id: string }
+  | { type: 'ready'; call_id: string; tts_model?: string }
   | { type: 'transcript'; entry: TranscriptEntry }
   | { type: 'latency'; entry: TurnLatency }
   | { type: 'state'; state: string }

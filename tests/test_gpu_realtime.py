@@ -448,7 +448,9 @@ def test_browser_ticket_binds_direct_media_to_one_origin_and_one_call(
             control.send_json(
                 {"type": "start", "call_id": "one", "settings": remote_snapshot(settings)}
             )
-            assert ws.receive_json() == {"type": "ready", "call_id": "one"}
+            assert ws.receive_json() == {
+                "type": "ready", "call_id": "one", "tts_model": settings.tts.model
+            }
             heard = False
             while True:
                 packet = ws.receive()
