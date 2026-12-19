@@ -8,7 +8,7 @@
 
 工作台在业务服务器上生成同一份电话提示词供自部署和 Seed-Realtime 使用，按业务服务器的日期筛选有效优惠。GPU 侧沿用请求中的提示词。模型服务仍会对完整上下文执行 `service_max_input_tokens` 检查，超限时会报错，不裁剪知识库。三组独立 HTTP 接口和 GPU WebSocket 的使用方式见[部署说明](../../docs/openi-model-service.md)。
 
-常驻模型接口同时需要 `qwen_inference.py`。Qwen3.5 的推理配置与验证方法见[部署说明](../../docs/openi-model-service.md#qwen35-推理加速)。
+常驻模型接口同时需要 `qwen_inference.py`。启用 Flash Linear Attention 时同步 `prepare_qwen3.py` 和 `requirements-fla.lock`。Qwen3.5 的推理配置与验证方法见[部署说明](../../docs/openi-model-service.md#qwen35-推理加速)。
 
 ## 2026-11-18 启动失败定位与修正
 

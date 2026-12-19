@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import logging
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -10,9 +11,69 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+def _adapt_delta(kernel: Callable[..., Any]) -> Callable[..., Any]:
+    # Transformers 同时传入注意力层的其他参数。只转交当前 FLA 版本支持的参数。
+    names = inspect.signature(kernel).parameters
+
+    def forward(q: Any, k: Any, v: Any, **kwargs: Any) -> Any:
+        return kernel(q, k, v, **{name: val for name, val in kwargs.items() if name in names})
+
+    return forward
+
+
+def enable_fla(models: Any, config: dict[str, Any]) -> bool:
+    """只在单模型 GPU 进程启动期绑定 Qwen3.5 的两个函数，失败时同时恢复。"""
+    if not config.get("service_llm_fla") or models.llm.config.model_type != "qwen3_5_text":
+        return False
+    try:
+        from fla.ops.gated_delta_rule import (
+            chunk_gated_delta_rule,
+            fused_recurrent_gated_delta_rule,
+        )
+        from transformers.models.qwen3_5 import modeling_qwen3_5 as qwen
+
+        original_chunk = qwen.torch_chunk_gated_delta_rule
+        original_step = qwen.torch_recurrent_gated_delta_rule
+        try:
+            # 5.15.1 的自动发现不识别 FLA 的 fused_recurrent 前缀。
+            qwen.torch_chunk_gated_delta_rule = _adapt_delta(chunk_gated_delta_rule)
+            qwen.torch_recurrent_gated_delta_rule = _adapt_delta(fused_recurrent_gated_delta_rule)
+            ids, expected = models.llm_warmup
+            with models.torch.inference_mode():
+                # 同时触发完整预填充、带历史的续算和单步解码的 Triton 编译。
+                split = ids.shape[1] // 2
+                past = models.llm(
+                    input_ids=ids[:, :split], use_cache=True, logits_to_keep=1
+                ).past_key_values
+                reference = expected[:, :3]
+                result = models.llm.generate(
+                    input_ids=ids,
+                    attention_mask=models.torch.ones_like(ids),
+                    past_key_values=past,
+                    do_sample=False,
+                    max_new_tokens=reference.shape[1],
+                )
+                if not models.torch.equal(result[:, ids.shape[1] :], reference):
+                    raise ValueError("fla_warmup_mismatch")
+        except Exception:
+            qwen.torch_chunk_gated_delta_rule = original_chunk
+            qwen.torch_recurrent_gated_delta_rule = original_step
+            raise
+    except Exception:
+        logger.exception("FLA 不可用，保留原始线性注意力")
+        return False
+    return True
+
+
 def grouped_decode(
-    module: Any, query: Any, key: Any, value: Any, attention_mask: Any,
-    *, scaling: float, **kwargs: Any,
+    module: Any,
+    query: Any,
+    key: Any,
+    value: Any,
+    attention_mask: Any,
+    *,
+    scaling: float,
+    **kwargs: Any,
 ) -> tuple[Any, None]:
     """单 token 共享同一个可见区间，将同组查询头合并到序列维，避免复制整段 KV。"""
     from torch.nn.functional import scaled_dot_product_attention

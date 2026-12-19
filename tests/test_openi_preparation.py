@@ -45,6 +45,8 @@ def test_production_asr_and_tts_installers_use_same_download_policy(
         "qwen3_assets": [],
         "serve_models": True,
         "serve_realtime": True,
+        "service_llm_fla": True,
+        "asset_request_timeout_seconds": 120,
     }
     calls: list[tuple[list[str], dict[str, Any]]] = []
     launches: list[list[str]] = []
@@ -63,9 +65,12 @@ def test_production_asr_and_tts_installers_use_same_download_policy(
     monkeypatch.setattr(prepare_qwen3.os, "execv", lambda path, args: launches.append(args))
     prepare_hybrid.prepare(tmp_path, settings)
     installs = [(args, kw) for args, kw in calls if "install" in args]
-    assert len(installs) == 5  # ASR pip/uv、TTS pip/uv 和完整业务依赖。
+    assert len(installs) == 6  # ASR pip/uv、TTS pip/uv、可选 FLA 和完整业务依赖。
     for args, options in installs:
-        assert options["check"] and options["timeout"] == 7200
+        fla = args[-1].endswith("requirements-fla.lock")
+        if fla:
+            assert "--require-hashes" in args and "--only-binary" in args
+        assert options["check"] and options["timeout"] == (120 if fla else 7200)
         assert options["env"]["UV_HTTP_TIMEOUT"] == "456"
         assert options["env"]["PIP_DEFAULT_TIMEOUT"] == "123"
         assert settings["pip_index_url"] in args

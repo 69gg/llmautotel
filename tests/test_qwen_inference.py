@@ -8,9 +8,22 @@ import pytest
 from experiments.openi_latency.qwen_inference import (
     GreedyGraph,
     SystemPrefix,
+    _adapt_delta,
     capture_decoder,
+    enable_fla,
     grouped_decode,
 )
+
+
+def test_fla_keeps_delta_state_and_filters_unrelated_model_arguments() -> None:
+    def kernel(q: int, k: int, v: int, *, initial_state: int, beta: float) -> float:
+        return initial_state + q * k * v * beta
+
+    adapted = _adapt_delta(kernel)
+    assert adapted(1, 2, 3, initial_state=8, beta=0.5, position_ids=[0]) == 11
+    assert not enable_fla(None, {})
+    other = SimpleNamespace(llm=SimpleNamespace(config=SimpleNamespace(model_type="qwen3")))
+    assert not enable_fla(other, {"service_llm_fla": True})
 
 
 def test_prefix_reuses_only_identical_system_tokens_and_isolates_state() -> None:

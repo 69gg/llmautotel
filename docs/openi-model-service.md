@@ -16,6 +16,8 @@
 
 `service_llm_grouped_decode` 在录制单步解码时合并共用一组 KV 的查询头，避免显式复制长上下文。它只用于带掩码的单 token 推理。自检失败后改用标准 SDPA 录图。鉴权模型目录的 `inference.grouped_decode` 表示实际启用状态。
 
+`service_llm_fla` 为 `true` 时，`prepare_qwen3.py` 从 `requirements-fla.lock` 安装固定版本的 Flash Linear Attention 算子。安装仅接受散列匹配的 wheel，不更换 Torch、Triton 和音频依赖。启动时用同一段预热文本检查分段预填充和贪心解码，成功后再录制 CUDA Graph。下载、编译或结果校验失败时使用原始线性注意力。鉴权模型目录的 `inference.fla` 表示实际启用状态。这两个算子只在专用进程的 Qwen3.5 文本模块内替换，同一进程不应再加载使用不同算子的第二份 Qwen3.5。
+
 实时通话会在开场白合成结束后后台预热本次系统指令。已有生成任务占用模型时跳过预热。开场白被打断或未设置时，首个实际请求仍可建立缓存。
 
 ## 双链路配置

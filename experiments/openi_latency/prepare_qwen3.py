@@ -68,6 +68,31 @@ def prepare(root: Path, config: dict[str, Any], *, entry: str | None = None) -> 
         timeout=config["dependency_prepare_timeout_seconds"],
         env=download_environment(),
     )
+    if config.get("serve_models") and config.get("service_llm_fla"):
+        # 可选的纯 Python Triton 算子包，禁止替换共用的镜像 Torch 和 CUDA。
+        try:
+            subprocess.run(
+                [
+                    str(environment / "bin/uv"),
+                    "pip",
+                    "install",
+                    "--python",
+                    str(python),
+                    "--index-url",
+                    config["pip_index_url"],
+                    "--no-deps",
+                    "--only-binary",
+                    ":all:",
+                    "--require-hashes",
+                    "-r",
+                    str(root / "requirements-fla.lock"),
+                ],
+                check=True,
+                timeout=config["asset_request_timeout_seconds"],
+                env=download_environment(),
+            )
+        except subprocess.SubprocessError:
+            print("Optional FLA unavailable, retaining native attention", flush=True)
     if config.get("serve_realtime", False):
         subprocess.run(
             [

@@ -26,9 +26,9 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 if __package__:
-    from .qwen_inference import SystemPrefix, capture_decoder
+    from .qwen_inference import SystemPrefix, capture_decoder, enable_fla
 else:
-    from qwen_inference import SystemPrefix, capture_decoder
+    from qwen_inference import SystemPrefix, capture_decoder, enable_fla
 
 
 class ToolDecoder:
@@ -210,6 +210,7 @@ class ModelAPI:
         self.locks = {stage: threading.Lock() for stage in ("asr", "llm", "tts")}
         self.first_audio = FirstAudioPriority(config.get("service_tts_first_audio_priority", False))
         self.prefix = SystemPrefix(config.get("service_llm_prefix_min_tokens", 0))
+        self.fla = enable_fla(models, config)
         self.decoder = capture_decoder(models, config)
 
     def transcribe(self, pcm: bytes, cancelled: threading.Event) -> Iterator[str]:
@@ -461,6 +462,7 @@ def create_app(config: dict[str, Any], backend: Any) -> FastAPI:
         }
         if isinstance(backend, ModelAPI):
             catalog["inference"] = {
+                "fla": backend.fla,
                 "cuda_graph": backend.decoder is not None,
                 "grouped_decode": bool(backend.decoder and backend.decoder.grouped),
                 "prefix_tokens": len(backend.prefix.ids),
