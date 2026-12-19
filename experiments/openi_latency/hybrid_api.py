@@ -212,6 +212,7 @@ class ModelAPI:
         self.prefix = SystemPrefix(config.get("service_llm_prefix_min_tokens", 0))
         self.fla = enable_fla(models, config)
         self.decoder = capture_decoder(models, config)
+        self.last_generation: dict[str, int | float] = {}
 
     def transcribe(self, pcm: bytes, cancelled: threading.Event) -> Iterator[str]:
         with acquired(self.locks["asr"], cancelled):
@@ -312,7 +313,18 @@ class ModelAPI:
                 def __call__(self, input_ids: Any, scores: Any, **kwargs: Any) -> bool:
                     return priority.wait(stopped)
 
-            streamer = TextIteratorStreamer(
+            class TimedStreamer(TextIteratorStreamer):
+                first = last = 0.0
+                count = 0
+
+                def put(self, value: Any) -> None:
+                    if not self.next_tokens_are_prompt:
+                        self.last = time.monotonic()
+                        self.first = self.first or self.last
+                        self.count += value.numel()
+                    super().put(value)
+
+            streamer = TimedStreamer(
                 self.models.tokenizer,
                 skip_prompt=True,
                 skip_special_tokens=True,
@@ -345,6 +357,7 @@ class ModelAPI:
                     errors.append(exc)
                     streamer.end()
 
+            started = time.monotonic()
             worker = threading.Thread(target=generate, daemon=True)
             worker.start()
             try:
@@ -357,6 +370,16 @@ class ModelAPI:
                 if time.monotonic() >= deadline:
                     raise TimeoutError("llm_generation_deadline")
                 yield from decoder.feed("", final=True)
+                if streamer.count:
+                    elapsed = streamer.last - streamer.first
+                    self.last_generation = {
+                        "input_tokens": inputs["input_ids"].shape[1],
+                        "output_tokens": streamer.count,
+                        "first_token_ms": round((streamer.first - started) * 1000, 1),
+                        "decode_tokens_per_second": (
+                            round((streamer.count - 1) / elapsed, 2) if elapsed else 0.0
+                        ),
+                    }
                 yield {"_finish": "tool_calls" if decoder.calls else "stop"}
             finally:
                 generation_stop.set()
@@ -468,6 +491,7 @@ def create_app(config: dict[str, Any], backend: Any) -> FastAPI:
                 "prefix_tokens": len(backend.prefix.ids),
                 "prefix_hits": backend.prefix.hits,
                 "prefix_builds": backend.prefix.builds,
+                "last_generation": backend.last_generation,
             }
         return catalog
 

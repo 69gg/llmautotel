@@ -214,6 +214,21 @@ def test_wav_limits_reject_wrong_rate_truncated_and_over_budget() -> None:
         wav_pcm(b"not audio", 1)
 
 
+async def test_generation_counters_are_only_in_the_authenticated_catalog() -> None:
+    cfg = config() | {"service_llm_fla": False, "service_llm_cuda_graph": False}
+    api = ModelAPI(None, cfg)
+    api.last_generation = {"output_tokens": 42, "first_token_ms": 125.0}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(cfg, api)), base_url="http://test"
+    ) as client:
+        assert "inference" not in (await client.get("/health")).json()
+        assert (await client.get("/v1/models")).status_code == 401
+        client.headers["Authorization"] = "Bearer test-key"
+        info = (await client.get("/v1/models")).json()["inference"]
+        assert info["last_generation"] == api.last_generation
+        assert not info["cuda_graph"] and not info["grouped_decode"] and not info["fla"]
+
+
 async def test_authenticated_apis_preserve_prompt_tools_and_stream_real_pcm() -> None:
     cfg = config()
     received: list[dict[str, Any]] = []
