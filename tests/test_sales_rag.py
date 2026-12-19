@@ -118,21 +118,27 @@ async def test_direct_replay_confirms_audio_and_collects_user_segments() -> None
 
 
 async def test_seed_replay_uses_final_text_without_duplicating_deltas() -> None:
-    from experiments.sales_rag.replay import ASR, read_reply
+    from experiments.sales_rag.replay import ReplaySeed
+    from llmautotel.models import AppSettings
+    from llmautotel.seed_realtime import ASR
 
     socket = AsyncMock()
     socket.__aiter__.return_value = [
-        json.dumps(event)
+        json.dumps({"question_id": "q", **event})
         for event in [
+            {"type": "response.created"},
             {"type": ASR + ".completed", "transcript": "再见"},
             {"type": "response.output_text.delta", "delta": "祝您"},
             {"type": "response.output_text.done", "text": "祝您愉快"},
+            {"type": "response.output_audio.started"},
             {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\0" * 32).decode()},
             {"type": "response.output_audio.done"},
         ]
     ]
     turn = {"asr": [], "reply": "", "audio_bytes": 0}
-    await read_reply(socket, turn)
+    adapter = ReplaySeed(AppSettings())
+    adapter.socket = socket
+    await adapter.read(turn)
     assert turn["asr"] == ["再见"] and turn["reply"] == "祝您愉快"
     assert turn["audio_bytes"] == 32 and "first" not in turn
 

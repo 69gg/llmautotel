@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import base64
 import hashlib
 import json
 import os
@@ -25,7 +24,8 @@ from llmautotel.lead import LeadInfo, fallback_opening
 from llmautotel.models import AppSettings
 from llmautotel.openi import OpenIVoice
 from llmautotel.remote_voice import remote_snapshot
-from llmautotel.seed_realtime import ASR, MODEL, SeedRealtimeSession
+from llmautotel.sales_turn import sales_closing
+from llmautotel.seed_realtime import MODEL, SeedRealtimeSession
 from llmautotel.voice import VoiceCallbacks, realtime_prompt
 
 Record = dict[str, Any]
@@ -58,25 +58,63 @@ async def ignore(*args: object) -> None:
     pass
 
 
+def record_pcm(turn: Record, audio: bytes) -> None:
+    turn["audio_bytes"] += len(audio)
+    if "first" not in turn and pcm_rms(audio) >= 100:
+        turn["first"] = monotonic()
+
+
+class ReplaySeed(SeedRealtimeSession):
+    """复用线上分包、事件过滤和挂断，仅把扬声器换成内存。"""
+
+    turn: Record
+
+    def __init__(self, settings: AppSettings) -> None:
+        super().__init__(None, settings, VoiceCallbacks(ignore, ignore, ignore))
+        self.input.push_frame = ignore
+
+    async def push_tts_audio(self, audio: bytes, sample_rate: int) -> None:
+        record_pcm(self.turn, audio)
+
+    async def drain(self, marker: str) -> None:
+        await self.played(marker, self.generation)
+
+    async def message(self, role: str, value: str, *, interrupted: bool = False) -> None:
+        await super().message(role, value, interrupted=interrupted)
+        if role == "user":
+            self.turn["asr"].append(value)
+        elif interrupted:
+            self.turn["interruptions"] += 1
+        else:
+            self.turn["reply"] = value
+
+    async def read(self, turn: Record) -> None:
+        self.turn = turn
+        assert self.socket is not None
+        async for packet in self.socket:
+            event = json.loads(packet)
+            if event["type"] in {"error", "session.closed"}:
+                raise RuntimeError(event["type"])
+            await self.handle_event(event)
+            if self.reason or turn["reply"]:
+                if self.reason:
+                    turn["ended"] = self.reason
+                return
+        raise ConnectionError("closed")
+
+
 @asynccontextmanager
 async def session(
     target: str, settings: AppSettings, profile: OpenIVoice, instructions: str
-) -> AsyncIterator[ClientConnection]:
+) -> AsyncIterator[ClientConnection | ReplaySeed]:
     if target == "seed":
-        adapter = SeedRealtimeSession(None, settings, VoiceCallbacks(ignore, ignore, ignore))
-        socket = await adapter.connect_provider()
+        adapter = ReplaySeed(settings)
+        adapter.socket = await adapter.connect_provider()
         try:
-            await socket.send(
-                encode(
-                    {
-                        "type": "speech_text_buffer.commit",
-                        "text": settings.active_conversation.opening,
-                    }
-                )
-            )
-            yield socket
+            await adapter.initialize(None)
+            yield adapter
         finally:
-            await socket.close()
+            await adapter.stop()
         return
 
     url = urlsplit(profile.base_url)
@@ -117,7 +155,9 @@ async def session(
             yield socket
 
 
-async def stream(socket: ClientConnection, target: str, pcm: bytes, turn: Record) -> None:
+async def stream(
+    socket: ClientConnection | ReplaySeed, target: str, pcm: bytes, turn: Record
+) -> None:
     data = bytes(FRAME * 10) + pcm
     start = monotonic()
     offset = 0
@@ -126,15 +166,8 @@ async def stream(socket: ClientConnection, target: str, pcm: bytes, turn: Record
         block = data[offset : offset + FRAME].ljust(FRAME, b"\0")
         if offset < len(data) <= offset + FRAME:
             turn["stop"] = monotonic()
-        if target == "seed":
-            await socket.send(
-                encode(
-                    {
-                        "type": "input_audio_buffer.append",
-                        "audio": base64.b64encode(block).decode("ascii"),
-                    }
-                )
-            )
+        if isinstance(socket, ReplaySeed):
+            await socket.send_audio(block)
         else:
             await socket.send(block)
         offset += FRAME
@@ -160,30 +193,19 @@ async def read_reply(socket: ClientConnection, turn: Record) -> None:
                 else:
                     turn["reply"] = row["text"]
                     return
-            elif kind == ASR + ".completed":
-                turn["asr"].append(event.get("transcript") or event.get("text") or "")
-            elif kind == "response.output_text.delta":
-                turn["reply"] += event.get("delta", "")
-            elif kind == "response.output_text.done" and event.get("text"):
-                turn["reply"] = event["text"]
-            elif kind == "response.canceled":
-                turn["interruptions"] += 1
-                turn["reply"] = ""
-            elif kind == "response.output_audio.done":
-                return
-            if kind != "response.output_audio.delta":
-                continue
-            audio = base64.b64decode(event.get("delta") or event["audio"], validate=True)
-        turn["audio_bytes"] += len(audio)
-        if "first" not in turn and pcm_rms(audio) >= 100:
-            turn["first"] = monotonic()
+            continue
+        record_pcm(turn, audio)
     raise ConnectionError("closed")
 
 
-async def play(socket: ClientConnection, target: str, pcm: bytes, turn: Record) -> None:
+async def play(
+    socket: ClientConnection | ReplaySeed, target: str, pcm: bytes, turn: Record
+) -> None:
     turn.update(asr=[], reply="", audio_bytes=0, interruptions=0)
     task = asyncio.create_task(stream(socket, target, pcm, turn)) if pcm else None
-    reply = asyncio.create_task(read_reply(socket, turn))
+    reply = asyncio.create_task(
+        socket.read(turn) if isinstance(socket, ReplaySeed) else read_reply(socket, turn)
+    )
     try:
         async with asyncio.timeout(45 + len(pcm) / 32000):
             if task:
@@ -240,11 +262,32 @@ async def run_target(
                     await play(socket, target, b"", result["opening"])
                     if result["opening"].get("error"):
                         raise RuntimeError("opening")
+                    heard: list[str] = []
                     for pos, text in enumerate(row["customer_lines"], 1):
                         pcm = (args.run / "pcm" / f"{identity}-{pos}.pcm").read_bytes()
                         turn: Record = {"customer": text, "sha256": digest(pcm)}
                         result["turns"].append(turn)
                         await play(socket, target, pcm, turn)
+                        heard.extend(turn["asr"])
+                        if (
+                            not isinstance(socket, ReplaySeed)
+                            and settings.conversation.mode == "sales"
+                            and turn["reply"]
+                            and sales_closing(heard, settings.knowledge.store) == turn["reply"]
+                        ):
+                            # 等待实际结束事件，不能从告别措辞推断已挂断。
+                            try:
+                                async with asyncio.timeout(3):
+                                    async for raw in socket:
+                                        if isinstance(raw, str):
+                                            event = json.loads(raw)
+                                            if event.get("type") == "ended":
+                                                turn["ended"] = event["reason"]
+                                                break
+                            except TimeoutError:
+                                turn["error"] = "end_unconfirmed"
+                        if turn.get("ended"):
+                            break
                 break
             except Exception as exc:
                 result["error"] = type(exc).__name__
@@ -301,6 +344,11 @@ async def main(args: argparse.Namespace) -> None:
             raise ValueError("存在历史结果但缺少配置清单，请使用独立结果目录")
         manifest.write_text(encode(info))
     targets = ("gpu", "seed") if args.target == "both" else (args.target,)
+    if args.only:
+        selected = set(args.only.split(","))
+        rows = [row for row in rows if row["id"] in selected]
+        if len(rows) != len(selected):
+            raise ValueError("指定了不存在的题目")
     results = await asyncio.gather(
         *(
             run_target(t, rows[: args.limit], args, settings, profile, instructions)
@@ -320,5 +368,6 @@ if __name__ == "__main__":
     parser.add_argument("--day", default=date.today().isoformat())
     parser.add_argument("--target", choices=("gpu", "seed", "both"), default="both")
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--only", help="仅运行以逗号分隔的场景编号，沿用完整清单")
     parser.add_argument("--vad-stop", type=float, default=0.5)
     asyncio.run(main(parser.parse_args()))
