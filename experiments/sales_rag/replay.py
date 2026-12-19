@@ -104,6 +104,21 @@ class ReplaySeed(SeedRealtimeSession):
 
 
 @asynccontextmanager
+async def consume_control(control: ClientConnection) -> AsyncIterator[None]:
+    # 控制连接也接收状态和字幕副本。持续读取，避免接收队列积满后暂停处理心跳。
+    async def read() -> None:
+        async for _ in control:
+            pass
+
+    reader = asyncio.create_task(read())
+    try:
+        yield
+    finally:
+        reader.cancel()
+        await asyncio.gather(reader, return_exceptions=True)
+
+
+@asynccontextmanager
 async def session(
     target: str, settings: AppSettings, profile: OpenIVoice, instructions: str
 ) -> AsyncIterator[ClientConnection | ReplaySeed]:
@@ -152,7 +167,8 @@ async def session(
                     }
                 )
             )
-            yield socket
+            async with consume_control(control):
+                yield socket
 
 
 async def stream(

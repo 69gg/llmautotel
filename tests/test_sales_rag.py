@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -86,6 +87,30 @@ def test_x5_spoken_name_scoring_requires_chinese_pronunciation() -> None:
     for name in ("宝马 X5", "宝马 X 五", "宝马叉5", "宝马艾克斯五"):
         assert not judge(case, f"{name}有宝石青现车。")["passed"]
     assert not judge(case, "宝马叉五目前暂无宝石青现车。")["passed"]
+
+
+async def test_replay_drains_control_updates_until_voice_finishes() -> None:
+    import asyncio
+
+    from experiments.sales_rag.replay import consume_control
+
+    received, closed = asyncio.Event(), asyncio.Event()
+
+    async def messages() -> AsyncIterator[str]:
+        try:
+            for _ in range(32):
+                yield '{"type":"state"}'
+            received.set()
+            await asyncio.Event().wait()
+        finally:
+            closed.set()
+
+    control = AsyncMock()
+    control.__aiter__.side_effect = messages
+    async with consume_control(control):
+        await asyncio.wait_for(received.wait(), timeout=1)
+        assert not closed.is_set()
+    assert closed.is_set()
 
 
 async def test_direct_replay_confirms_audio_and_collects_user_segments() -> None:
