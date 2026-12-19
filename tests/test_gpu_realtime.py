@@ -97,7 +97,7 @@ async def test_gpu_sends_the_same_instructions_as_seed_and_only_required_setting
     assert start["instructions"] == instructions
     if mode == "sales":
         role = instructions.split("。", 1)[0]
-        assert "甲乙车行" in role and "AI" in role
+        assert "甲乙车行" in role and "AI 电话机器人" in role
         assert settings.sales.phone_prompts.contact in instructions
     else:
         assert settings.sales.phone_prompts.contact not in instructions
