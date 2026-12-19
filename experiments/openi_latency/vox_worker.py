@@ -42,6 +42,9 @@ def vox_worker(config: dict[str, Any]) -> None:
         for target in targets
     ):
         raise RuntimeError("voxcpm_compile_not_enabled")
+    if warmup := config.get("warmup_text"):
+        if not sum(len(chunk) for chunk in model.generate(warmup)):
+            raise RuntimeError("voxcpm_empty_warmup")
     # 仅主线程加载并使用编译模型，读线程可在生成中途响应取消。
     requests: queue.Queue[str | None] = queue.Queue()
 
@@ -163,6 +166,70 @@ def prepare_vox_weights(config: dict[str, Any], bench: dict[str, Any]) -> None:
     with weights.open("rb") as model:
         if hashlib.file_digest(model, "sha256").hexdigest() != bench["vox_weights_sha256"]:
             raise RuntimeError("voxcpm_weights_do_not_match_manifest")
+
+
+class VoxService:
+    """可选的同卡语音模型。预热完成前，模型目录只公布已就绪的引擎。"""
+
+    def __init__(self, config: dict[str, Any], reference: str) -> None:
+        self.config = config
+        self.options = config.get("service_vox", {})
+        self.reference = self.options.get("reference_text") or reference
+        self.worker: VoxProcess | None = None
+        self.state = "disabled"
+        self.lock = threading.Lock()
+        self.closed = threading.Event()
+
+    def start(self) -> None:
+        if self.options and self.state == "disabled":
+            self.state = "preparing"
+            threading.Thread(target=self._prepare, daemon=True).start()
+
+    def _prepare(self) -> None:
+        try:
+            if __package__:
+                from .tts_autotest import prepare_voxcpm
+            else:
+                from tts_autotest import prepare_voxcpm
+            if not self.reference.strip():
+                raise ValueError("missing_voice_reference_text")
+            options = self.options | {
+                "reference_member": self.config["qwen3_reference_audio"],
+                "reference_text": self.reference,
+                "warmup_text": self.config["qwen3_warmup_text"],
+            }
+            prepare_voxcpm(ROOT, Path(options["vox_worker_environment"]))
+            if self.closed.is_set():
+                return
+            self.state = "weights"
+            prepare_vox_weights(self.config, options)
+            if self.closed.is_set():
+                return
+            self.state = "warming"
+            worker = VoxProcess(options)
+            with self.lock:
+                if self.closed.is_set():
+                    worker.close()
+                    return
+                self.worker = worker
+                self.state = "ready"
+        except Exception as exc:
+            self.state = f"failed:{self.state}:{type(exc).__name__}"
+            logging.exception("VoxCPM 启动失败，保留基础语音模型")
+
+    @property
+    def model(self) -> str | None:
+        if self.worker is not None and self.worker.process.poll() is None:
+            return self.options["vox_repository"]
+        return None
+
+    def close(self) -> None:
+        self.closed.set()
+        with self.lock:
+            self.state = "closed"
+            if self.worker is not None:
+                self.worker.close()
+                self.worker = None
 
 
 if __name__ == "__main__":

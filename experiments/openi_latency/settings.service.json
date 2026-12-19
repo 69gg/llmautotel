@@ -196,5 +196,15 @@
   "service_max_tts_chars": 2000,
   "service_max_messages": 200,
   "service_tts_model": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+  "service_vox": {
+    "vox_repository": "OpenBMB/VoxCPM1.5",
+    "vox_revision": "master",
+    "vox_weights_sha256": "7e97ee2cd2ca891662f7da368921df08368a616410afe67461253e4dcd3823cc",
+    "vox_model_directory": "/tmp/llmautotel-voxcpm15-model",
+    "vox_worker_environment": "/tmp/llmautotel-latency-worker",
+    "vox_inference_timesteps": 10,
+    "vox_start_timeout_seconds": 900,
+    "vox_segment_timeout_seconds": 40
+  },
   "service_voice": "reference"
 }

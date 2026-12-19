@@ -214,6 +214,34 @@ def test_wav_limits_reject_wrong_rate_truncated_and_over_budget() -> None:
         wav_pcm(b"not audio", 1)
 
 
+async def test_vox_is_selectable_only_after_warmup_and_shares_first_audio_priority() -> None:
+    from types import SimpleNamespace
+
+    cfg = config() | {"service_llm_fla": False, "service_llm_cuda_graph": False}
+    api = ModelAPI(None, cfg)
+    model = cfg["service_vox"]["vox_repository"]
+    assert api.tts_models == (cfg["service_tts_model"],)
+
+    def speech(text: str) -> Iterator[bytes]:
+        assert text == "试音"
+        yield b"\x01\x02" * 480
+
+    api.vox.worker = SimpleNamespace(process=SimpleNamespace(poll=lambda: None), speech=speech)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(cfg, api)), base_url="http://test"
+    ) as client:
+        client.headers["Authorization"] = "Bearer test-key"
+        models = (await client.get("/v1/models")).json()["data"]
+        assert model in {row["id"] for row in models}
+        payload = {"model": model, "voice": cfg["service_voice"], "input": "试音"}
+        response = await client.post("/v1/audio/speech", json=payload)
+        assert response.content == b"\x01\x02" * 480
+        assert api.last_tts["model"] == model
+        assert not api.first_audio.wait(lambda: False)
+        api.vox.worker = None
+        assert (await client.post("/v1/audio/speech", json=payload)).status_code == 404
+
+
 async def test_generation_counters_are_only_in_the_authenticated_catalog() -> None:
     cfg = config() | {"service_llm_fla": False, "service_llm_cuda_graph": False}
     api = ModelAPI(None, cfg)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import json
+import logging
 import queue
 import subprocess
 import threading
@@ -160,10 +161,14 @@ class HybridModels(Models):
         self.reference_text = ""
         if config.get("service_asr_warmup", False):
             # 同一份本机参考音用于预热和克隆音色，不使用客户录音。
-            reference, rate = torchaudio.load(config["qwen3_reference_audio"])
-            audio = torchaudio.functional.resample(reference.mean(0), rate, 16000)
-            pcm = (audio.clamp(-1, 1) * 32767).to(torch.int16).numpy().tobytes()
-            self.reference_text = self.asr.recognize(pcm).strip()
+            try:
+                reference, rate = torchaudio.load(config["qwen3_reference_audio"])
+                audio = torchaudio.functional.resample(reference.mean(0), rate, 16000)
+            except (OSError, RuntimeError):
+                logging.exception("无法解码参考音，跳过 ASR 预热")
+            else:
+                pcm = (audio.clamp(-1, 1) * 32767).to(torch.int16).numpy().tobytes()
+                self.reference_text = self.asr.recognize(pcm).strip()
         emit({"type": "status", "phase": "loading_hybrid_llm"})
         self.tokenizer = AutoTokenizer.from_pretrained(paths["llm"], local_files_only=True)
         self.llm = (

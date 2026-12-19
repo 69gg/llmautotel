@@ -16,7 +16,7 @@ import uuid
 import wave
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import CancelledError as FutureCancelledError
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, closing, contextmanager
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -27,8 +27,10 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 if __package__:
     from .qwen_inference import SystemPrefix, capture_decoder, enable_fla
+    from .vox_worker import VoxService
 else:
     from qwen_inference import SystemPrefix, capture_decoder, enable_fla
+    from vox_worker import VoxService
 
 
 class ToolDecoder:
@@ -214,6 +216,8 @@ class ModelAPI:
         self.decoder = capture_decoder(models, config)
         self.last_generation: dict[str, int | float] = {}
         self.last_asr: dict[str, float] = {}
+        self.vox = VoxService(config, getattr(models, "reference_text", ""))
+        self.last_tts: dict[str, Any] = {}
 
     def transcribe(self, pcm: bytes, cancelled: threading.Event) -> Iterator[str]:
         with acquired(self.locks["asr"], cancelled):
@@ -226,18 +230,39 @@ class ModelAPI:
             if not cancelled.is_set():
                 yield result
 
-    def speech(self, text: str, cancelled: threading.Event) -> Iterator[bytes]:
+    @property
+    def tts_models(self) -> tuple[str, ...]:
+        base = (self.config["service_tts_model"],)
+        return (*base, model) if (model := self.vox.model) else base
+
+    def speech(
+        self, text: str, cancelled: threading.Event, *, model: str | None = None
+    ) -> Iterator[bytes]:
         if __package__:
             from .hybrid_worker import QwenPCM
         else:
             from hybrid_worker import QwenPCM
         with acquired(self.locks["tts"], cancelled):
-            with self.first_audio.hold() as release:
-                for pcm in QwenPCM(self.models.tts, self.config, cancelled).generate(text):
+            if model is None or model == self.config["service_tts_model"]:
+                source = QwenPCM(self.models.tts, self.config, cancelled).generate(text)
+            elif model == self.vox.model and self.vox.worker is not None:
+                source = self.vox.worker.speech(text)
+            else:
+                raise ValueError("tts_model_unavailable")
+            started = time.monotonic()
+            first = True
+            with self.first_audio.hold() as release, closing(source):
+                for pcm in source:
                     if cancelled.is_set():
                         return
-                    if pcm:
+                    if pcm and first:
+                        first = False
                         release()
+                        self.last_tts = {
+                            "model": model or self.config.get("service_tts_model"),
+                            "first_pcm_ms": round((time.monotonic() - started) * 1000, 1),
+                        }
+                    if pcm:
                         yield pcm
 
     def _encode(
@@ -396,6 +421,15 @@ class ModelAPI:
                     os._exit(70)
 
 
+def synthesize(
+    backend: Any, model: str, text: str, cancelled: threading.Event
+) -> Iterator[bytes]:
+    """HTTP 和实时管线共用模型选择，保留单引擎实验后端的调用方式。"""
+    if hasattr(backend, "tts_models"):
+        return backend.speech(text, cancelled, model=model)
+    return backend.speech(text, cancelled)
+
+
 def wav_pcm(data: bytes, max_seconds: float) -> bytes:
     try:
         with wave.open(io.BytesIO(data), "rb") as source:
@@ -419,11 +453,18 @@ def wav_pcm(data: bytes, max_seconds: float) -> bytes:
 def create_app(config: dict[str, Any], backend: Any) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        yield
-        process = getattr(getattr(getattr(backend, "models", None), "asr", None), "process", None)
-        if process is not None and process.poll() is None:
-            process.terminate()
-            await asyncio.to_thread(process.wait, 10)
+        if isinstance(backend, ModelAPI):
+            backend.vox.start()
+        try:
+            yield
+        finally:
+            if isinstance(backend, ModelAPI):
+                await asyncio.to_thread(backend.vox.close)
+            asr = getattr(getattr(backend, "models", None), "asr", None)
+            process = getattr(asr, "process", None)
+            if process is not None and process.poll() is None:
+                process.terminate()
+                await asyncio.to_thread(process.wait, 10)
 
     app = FastAPI(title="LLMAutoTel GPU models", lifespan=lifespan, docs_url=None, redoc_url=None)
     if config.get("serve_realtime", False):
@@ -475,6 +516,8 @@ def create_app(config: dict[str, Any], backend: Any) -> FastAPI:
             raise HTTPException(422, "invalid_json_body") from None
 
     def model_check(value: Any, stage: str) -> None:
+        if stage == "tts" and value in getattr(backend, "tts_models", ()):
+            return
         if value != ids[stage]:
             raise HTTPException(404, "model_not_available")
 
@@ -484,10 +527,11 @@ def create_app(config: dict[str, Any], backend: Any) -> FastAPI:
 
     @app.get("/v1/models")
     async def catalog() -> dict[str, Any]:
+        available = [ids["asr"], ids["llm"], *getattr(backend, "tts_models", (ids["tts"],))]
         catalog = {
             "object": "list",
             "data": [
-                {"id": value, "object": "model", "owned_by": "local"} for value in ids.values()
+                {"id": value, "object": "model", "owned_by": "local"} for value in available
             ],
         }
         if isinstance(backend, ModelAPI):
@@ -500,6 +544,8 @@ def create_app(config: dict[str, Any], backend: Any) -> FastAPI:
                 "prefix_builds": backend.prefix.builds,
                 "last_generation": backend.last_generation,
                 "last_asr": backend.last_asr,
+                "last_tts": backend.last_tts,
+                "voxcpm": backend.vox.state,
             }
         return catalog
 
@@ -544,7 +590,7 @@ def create_app(config: dict[str, Any], backend: Any) -> FastAPI:
         ):
             raise HTTPException(422, "requires_pcm_reference_voice_and_nonempty_text")
         return StreamingResponse(
-            bridge(lambda stop: backend.speech(text, stop)),
+            bridge(lambda stop: synthesize(backend, body["model"], text, stop)),
             media_type="audio/pcm",
             headers={"X-Accel-Buffering": "no"},
         )

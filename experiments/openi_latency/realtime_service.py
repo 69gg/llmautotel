@@ -37,10 +37,10 @@ from llmautotel.voice import VoiceCallbacks, VoiceSession, realtime_prompt
 
 try:
     from .browser_site import BrowserLink, attach_browser
-    from .hybrid_api import bridge
+    from .hybrid_api import bridge, synthesize
 except ImportError:
     from browser_site import BrowserLink, attach_browser
-    from hybrid_api import bridge
+    from hybrid_api import bridge, synthesize
 
 
 SALES_TERMS = json.loads(Path(__file__).with_name("sales_terms.json").read_text())
@@ -192,7 +192,9 @@ def local_services(
         _warmup: asyncio.Task[None] | None = None
 
         async def _audio_chunks(self, text: str) -> AsyncGenerator[bytes, None]:
-            async for pcm in bridge(lambda stop: backend.speech(text, stop)):
+            async for pcm in bridge(
+                lambda stop: synthesize(backend, settings.tts.model, text, stop)
+            ):
                 yield pcm
             if (
                 instructions
@@ -336,10 +338,13 @@ def attach_realtime(app: FastAPI, config: dict[str, Any], backend: Any) -> None:
                 expected = {
                     "asr": config["asr_model"],
                     "llm": config["llm_model"],
-                    "tts": config["service_tts_model"],
                 }
                 if any(
                     getattr(settings, stage).model != model for stage, model in expected.items()
+                ):
+                    raise ValueError("model_mismatch")
+                if settings.tts.model not in getattr(
+                    backend, "tts_models", (config["service_tts_model"],)
                 ):
                     raise ValueError("model_mismatch")
                 if settings.tts.voice != config["service_voice"] or settings.tts.instructions:
