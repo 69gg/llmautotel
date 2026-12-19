@@ -14,6 +14,7 @@ afterEach(() => vi.restoreAllMocks());
 describe('账号区分、底噪设置与全账号用量统计', () => {
   it('ModelsPage 支持开关和调节拟真背景嘈杂声音量', async () => {
     const user = userEvent.setup();
+    vi.spyOn(api, 'settings').mockResolvedValue(fixtureSettings);
     const save = vi.spyOn(api, 'saveSettings').mockResolvedValue(fixtureSettings);
     render(<ModelsPage settings={fixtureSettings} onSave={vi.fn()} />);
 

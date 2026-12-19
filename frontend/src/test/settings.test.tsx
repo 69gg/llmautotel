@@ -34,8 +34,29 @@ describe('配置中的密钥处理', () => {
 });
 
 describe('模型连接与音色配置', () => {
+  it('修改默认链路前重读最新资料，保留其他账号刚改的知识库、话术和语音参数', async () => {
+    const user = userEvent.setup();
+    const latest = {
+      ...fixtureSettings,
+      knowledge: { ...fixtureSettings.knowledge!, store: { ...fixtureSettings.knowledge!.store, dealer_name: '更新后的门店' } },
+      sales: { ...fixtureSettings.sales, instructions: '按刚发布的流程介绍' },
+      voice: { ...fixtureSettings.voice, playback_speed: 1.2, seed_realtime_voice: 'S_new' },
+    };
+    vi.spyOn(api, 'settings').mockResolvedValue(latest);
+    const save = vi.spyOn(api, 'saveSettings').mockResolvedValue(latest);
+    render(<ModelsPage settings={fixtureSettings} onSave={vi.fn()} />);
+    await user.selectOptions(screen.getByRole('combobox', { name: '处理链路' }), 'gpu');
+    await user.click(screen.getAllByRole('button', { name: '保存配置' })[0]);
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    const body = save.mock.calls[0][0];
+    expect(body.knowledge).toEqual(latest.knowledge);
+    expect(body.sales).toEqual(latest.sales);
+    expect(body.voice).toEqual({ ...latest.voice, pipeline: 'gpu' });
+  });
+
   it('可切换到 Seed-Realtime 并调整目录音色与语音节奏', async () => {
     const user = userEvent.setup();
+    vi.spyOn(api, 'settings').mockResolvedValue(fixtureSettings);
     const save = vi.spyOn(api, 'saveSettings').mockResolvedValue(fixtureSettings);
     render(<ModelsPage settings={fixtureSettings} onSave={vi.fn()} />);
     await user.selectOptions(screen.getByRole('combobox', { name: '处理链路' }), 'seed_realtime');
@@ -63,6 +84,7 @@ describe('模型连接与音色配置', () => {
       voice: { ...fixtureSettings.voice, pipeline: 'seed_realtime' as const, seed_realtime_voice: 'S_demo' },
       llm: { ...fixtureSettings.llm, base_url: 'https://text.test/v1', model: 'text', api_key_set: true },
     };
+    vi.spyOn(api, 'settings').mockResolvedValue(settings);
     const save = vi.spyOn(api, 'saveSettings').mockImplementation(async body => ({ ...settings, voice: body.voice }));
     render(<ModelsPage settings={settings} onSave={vi.fn()} />);
     const pipeline = screen.getByRole('combobox', { name: '处理链路' });
@@ -84,6 +106,7 @@ describe('模型连接与音色配置', () => {
   it.each(['local', 'qwen_realtime', 'gpu'] as const)('只调整语速会保留原有 %s 链路', async pipeline => {
     const user = userEvent.setup();
     const settings = { ...fixtureSettings, voice: { ...fixtureSettings.voice, pipeline } };
+    vi.spyOn(api, 'settings').mockResolvedValue(settings);
     const save = vi.spyOn(api, 'saveSettings').mockResolvedValue(settings);
     render(<ModelsPage settings={settings} onSave={vi.fn()} />);
     expect(screen.getByRole('combobox', { name: '处理链路' })).toHaveValue(pipeline);
@@ -95,6 +118,7 @@ describe('模型连接与音色配置', () => {
 
   it('支持切换自定义音色 ID', async () => {
     const user = userEvent.setup();
+    vi.spyOn(api, 'settings').mockResolvedValue(fixtureSettings);
     const save = vi.spyOn(api, 'saveSettings').mockResolvedValue(fixtureSettings);
     render(<ModelsPage settings={fixtureSettings} onSave={vi.fn()} />);
     await user.selectOptions(screen.getByLabelText('Seed-Realtime 音色'), '__custom__');

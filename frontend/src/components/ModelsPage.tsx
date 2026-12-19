@@ -8,20 +8,21 @@ const DEFAULT_VOICE = 'zh_female_vv_jupiter_bigtts';
 const CUSTOM_OPTION = '__custom__';
 
 export function ModelsPage({ settings, onSave }: { settings: Settings; onSave: (value: Settings) => void }) {
-  const [draft, setDraft] = useState(settings);
+  const [savedSettings, setSavedSettings] = useState(settings);
+  const [changes, setChanges] = useState<Partial<Settings['voice']>>({});
+  const draft = { voice: { ...savedSettings.voice, ...changes } };
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [dirty, setDirty] = useState(false);
-  const savedPipeline = settings.voice.pipeline ?? 'local';
+  const dirty = Object.keys(changes).length > 0;
+  const savedPipeline = savedSettings.voice.pipeline ?? 'local';
   const savedVoice = draft.voice.seed_realtime_voice ?? '';
   const voice = savedVoice || DEFAULT_VOICE;
   const known = SEED_VOICE_CATALOG.some(item => item.id === voice);
   const [customVoice, setCustomVoice] = useState(savedVoice !== '' && !SEED_VOICE_CATALOG.some(item => item.id === savedVoice));
 
   function updateVoice(key: keyof Settings['voice'], value: string | number | boolean) {
-    setDraft(current => ({ ...current, voice: { ...current.voice, [key]: value } }));
-    setDirty(true);
+    setChanges(current => ({ ...current, [key]: value }));
     setMessage('');
   }
 
@@ -30,20 +31,16 @@ export function ModelsPage({ settings, onSave }: { settings: Settings; onSave: (
     setSaving(true);
     setError('');
     try {
+      const latest = await api.settings();
+      const voice = { ...latest.voice, ...changes };
+      if (changes.seed_realtime_voice === '') voice.seed_realtime_voice = DEFAULT_VOICE;
       const saved = await api.saveSettings(
-        settingsUpdate(
-          {
-            ...draft,
-            voice: {
-              ...draft.voice,
-              seed_realtime_voice: draft.voice.seed_realtime_voice || DEFAULT_VOICE,
-            },
-          },
-          { asr: '', llm: '', tts: '' },
-        ),
+        settingsUpdate({ ...latest, voice }, { asr: '', llm: '', tts: '' }),
       );
-      setDraft(saved);
-      setDirty(false);
+      setSavedSettings(saved);
+      setChanges({});
+      const nextVoice = saved.voice.seed_realtime_voice;
+      setCustomVoice(!!nextVoice && !SEED_VOICE_CATALOG.some(item => item.id === nextVoice));
       setMessage('已保存，下次通话将使用新配置。');
       onSave(saved);
     } catch (cause) {
