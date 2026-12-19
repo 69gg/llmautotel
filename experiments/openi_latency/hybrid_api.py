@@ -24,6 +24,11 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+if __package__:
+    from .qwen_inference import SystemPrefix
+else:
+    from qwen_inference import SystemPrefix
+
 
 class ToolDecoder:
     """增量分离 Qwen 工具标签，绝不将工具 JSON 送入 TTS。"""
@@ -203,6 +208,7 @@ class ModelAPI:
         self.models, self.config = models, config
         self.locks = {stage: threading.Lock() for stage in ("asr", "llm", "tts")}
         self.first_audio = FirstAudioPriority(config.get("service_tts_first_audio_priority", False))
+        self.prefix = SystemPrefix(config.get("service_llm_prefix_min_tokens", 0))
 
     def transcribe(self, pcm: bytes, cancelled: threading.Event) -> Iterator[str]:
         with acquired(self.locks["asr"], cancelled):
@@ -223,7 +229,9 @@ class ModelAPI:
                         release()
                         yield pcm
 
-    def chat(self, body: dict[str, Any], cancelled: threading.Event) -> Iterator[dict[str, Any]]:
+    def chat(
+        self, body: dict[str, Any], cancelled: threading.Event, instructions: str | None = None
+    ) -> Iterator[dict[str, Any]]:
         from transformers import StoppingCriteria, StoppingCriteriaList, TextIteratorStreamer
 
         messages = copy.deepcopy(body["messages"])
@@ -242,18 +250,35 @@ class ModelAPI:
                 add_generation_prompt=True,
                 enable_thinking=False,
             )
-            inputs = self.models.tokenizer([prompt], return_tensors="pt").to("cuda:0")
+            system = messages[0].get("content") if messages[0]["role"] == "system" else None
+            cacheable = bool(
+                self.prefix.minimum
+                and not tools
+                and isinstance(system, str)
+                and system.startswith(instructions or "")
+                and self.models.tokenizer.is_fast
+            )
+            inputs = self.models.tokenizer(
+                [prompt], return_tensors="pt", return_offsets_mapping=cacheable
+            )
             if inputs["input_ids"].shape[-1] > self.config["service_max_input_tokens"]:
                 raise ValueError("context_budget_exceeded")
+            prefix = []
+            if cacheable:
+                prefix = self.prefix.select(
+                    prompt,
+                    (instructions or system).strip(),
+                    inputs["input_ids"][0].tolist(),
+                    inputs.pop("offset_mapping")[0].tolist(),
+                )
+            inputs = inputs.to("cuda:0")
             deadline = time.monotonic() + self.config["generation_timeout_seconds"]
             generation_stop = threading.Event()
             priority = self.first_audio
 
             def stopped() -> bool:
                 return (
-                    cancelled.is_set()
-                    or generation_stop.is_set()
-                    or time.monotonic() >= deadline
+                    cancelled.is_set() or generation_stop.is_set() or time.monotonic() >= deadline
                 )
 
             class Stop(StoppingCriteria):
@@ -271,8 +296,10 @@ class ModelAPI:
             def generate() -> None:
                 try:
                     with self.models.torch.inference_mode():
+                        past = self.prefix.prepare(self.models.llm, inputs["input_ids"], prefix)
                         self.models.llm.generate(
                             **inputs,
+                            past_key_values=past,
                             streamer=streamer,
                             do_sample=False,
                             max_new_tokens=self.config["service_max_output_tokens"],
@@ -391,12 +418,19 @@ def create_app(config: dict[str, Any], backend: Any) -> FastAPI:
 
     @app.get("/v1/models")
     async def catalog() -> dict[str, Any]:
-        return {
+        catalog = {
             "object": "list",
             "data": [
                 {"id": value, "object": "model", "owned_by": "local"} for value in ids.values()
             ],
         }
+        if isinstance(backend, ModelAPI):
+            catalog["inference"] = {
+                "prefix_tokens": len(backend.prefix.ids),
+                "prefix_hits": backend.prefix.hits,
+                "prefix_builds": backend.prefix.builds,
+            }
+        return catalog
 
     @app.post("/v1/audio/transcriptions")
     async def transcribe(request: Request) -> dict[str, str]:

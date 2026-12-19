@@ -118,7 +118,9 @@ class LocalStream:
         await self.iterator.aclose()  # type: ignore[attr-defined]
 
 
-def local_services(settings: AppSettings, backend: Any) -> ProviderServices:
+def local_services(
+    settings: AppSettings, backend: Any, instructions: str | None = None
+) -> ProviderServices:
     """保留现有上下文投影、工具处理及句级播放提交，只替换模型IO。"""
 
     class LocalSTT(CompatibleSTTService):
@@ -168,7 +170,7 @@ def local_services(settings: AppSettings, backend: Any) -> ProviderServices:
                     yield {"content": fixed}
                     yield {"_finish": "stop"}
                 else:
-                    async for delta in bridge(lambda stop: backend.chat(body, stop)):
+                    async for delta in bridge(lambda stop: backend.chat(body, stop, instructions)):
                         yield delta
 
             async def chunks() -> AsyncIterator[ChatCompletionChunk]:
@@ -382,7 +384,7 @@ def attach_realtime(app: FastAPI, config: dict[str, Any], backend: Any) -> None:
                     settings,
                     VoiceCallbacks(state, message, error, latency),
                     transport=transport,
-                    services_factory=lambda current: local_services(current, backend),
+                    services_factory=lambda current: local_services(current, backend, instructions),
                     realtime_instructions=instructions,
                     gender_client=link,
                 )

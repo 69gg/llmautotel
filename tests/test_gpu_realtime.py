@@ -138,7 +138,10 @@ async def test_memory_services_preserve_real_llm_tools_and_wav_pcm() -> None:
             assert audio == b"\x01\x02" * 320
             yield "价格多少？"
 
-        def chat(self, body: dict[str, Any], stop: threading.Event) -> Iterator[dict[str, Any]]:
+        def chat(
+            self, body: dict[str, Any], stop: threading.Event, instructions: str | None
+        ) -> Iterator[dict[str, Any]]:
+            assert instructions == "销售指令"
             received.append(body)
             yield {"content": "每月99元。"}
             yield {"_finish": "stop"}
@@ -147,7 +150,7 @@ async def test_memory_services_preserve_real_llm_tools_and_wav_pcm() -> None:
             assert text == "每月99元。"
             yield b"\x03\x04" * 200
 
-    services = local_services(settings, Backend())
+    services = local_services(settings, Backend(), "销售指令")
     try:
         data = io.BytesIO()
         with wave.open(data, "wb") as target:
