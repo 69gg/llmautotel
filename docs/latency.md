@@ -1,5 +1,7 @@
 # 响应速度测量与流式替换方案
 
+12 月 20 日，启智 Qwen3.5-4B 的销售请求解码达 79.35 / 79.46 token/s。相同录音在 Qwen3-TTS 链路的单次回放首音由 3227 ms 降到 1360 ms。[三版同输入对照与计时范围](latency-results.md#2026-12-20--启智-qwen35-4b-分站优化)
+
 历史逐轮数据、阶段耗时与测量边界集中在[语音延迟实测索引](latency-results.md)。
 
 11 月 21 日补齐 DeepSeek ASR、`deepseek-flash` 和流式 TTS 的 24 轮销售管线实测，并拆测三个接口及 HTTP / WebSocket 合成。停口到终端有效首音 P50 / P95 为 2.91 / 3.58 秒，计时包含公网 API 往返。[逐项结果](latency-results.md#2026-11-21-deepseek-全链路与单项)
