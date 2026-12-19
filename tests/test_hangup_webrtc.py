@@ -68,7 +68,7 @@ async def test_real_webrtc_ai_tool_hangup_preserves_goodbye_and_releases_call_sl
     bundles: list[HangupServices] = []
     evidence = "请结束通话，谢谢。"
     goodbye = "好的，祝您一切顺利，再见。"
-    opening = "您好，我是测试 AI。"
+    opening = "您好，我是我们店的销售顾问，想问问您近期还有购车计划吗？"
 
     async def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(json.loads(await request.aread()))

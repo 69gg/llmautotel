@@ -20,10 +20,16 @@ from llmautotel.voice import VoiceCallbacks
 
 def make_session(provider: CloudRealtimeProvider) -> CloudRealtimeSession:
     settings = AppSettings()
-    settings.conversation.mode = "sales"
     settings.sales.goal = "介绍会员订阅"
     settings.sales.product_info = "会员可查看课程回放。"
     settings.sales.opening = "您好，欢迎咨询。"
+    if provider == "baidu_realtime":
+        # 百度的系统指令上限为 2500 字符，销售 SOP 提示词超限；改用咨询模式验证协议。
+        settings.conversation.mode = "consultation"
+        settings.consultation.product_info = "会员可查看课程回放。"
+        settings.consultation.opening = "您好，欢迎咨询。"
+    else:
+        settings.conversation.mode = "sales"
     settings.voice.pipeline = provider
     return CloudRealtimeSession(
         None,
@@ -115,7 +121,10 @@ async def test_websocket_audio_and_playback_confirmation(
             assert update["type"] == "session.update"
             options = update["session"]
             assert "会员可查看课程回放" in options["instructions"]
-            assert options["turn_detection"]["type"] == "server_vad"
+            if provider == "glm_realtime":
+                assert "turn_detection" not in options
+            else:
+                assert options["turn_detection"]["type"] == "server_vad"
             if provider == "qwen_realtime":
                 assert options["audio"]["input"]["format"]["sample_rate"] == 16000
                 assert options["audio"]["output"]["voice"] == voice
@@ -251,6 +260,7 @@ async def test_provider_configuration_errors_before_connecting(
     baidu = make_session("baidu_realtime")
     with pytest.raises(RealtimeConfigurationError, match="BAIDU_SPEECH_API_KEY"):
         await baidu.connect_provider()
+    baidu.settings.conversation.mode = "sales"
     baidu.settings.sales.product_info = "长" * 2501
     with pytest.raises(RealtimeConfigurationError, match="2500"):
         await baidu.connect_provider()

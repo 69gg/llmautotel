@@ -1,6 +1,9 @@
+import asyncio
 import base64
+import json
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from pipecat.frames.frames import InterruptionFrame, TTSAudioRawFrame
 
 from llmautotel.models import AppSettings
@@ -31,9 +34,9 @@ def test_seed_realtime_preloads_facts_without_independent_model_settings() -> No
     assert adapter.settings.missing_call_fields() == []
     config = session_config(adapter.settings, adapter.input_rate, adapter.output_rate)
     assert "金港汽车公园" in config["instructions"]
-    assert "首句先给当前问题的有效答案" in config["instructions"]
-    assert "陈述句自然落下" in config["instructions"]
-    assert "避免播音腔" in config["instructions"]
+    assert "首句尽量在 10 到 20 个汉字内给出与当前问题相关的有效答案" in config["instructions"]
+    assert "多用接地气的口语短句" in config["instructions"]
+    assert "避免书面腔、播音腔" in config["instructions"]
     assert "手动挂断" in config["instructions"]
     assert "hang_up_call" not in config["instructions"]
     assert config["audio"]["output"]["format"]["rate"] == 24000
@@ -184,3 +187,107 @@ async def test_opening_latency_starts_when_request_is_sent() -> None:
         ("seed_synthesis_started", 200.0),
         ("seed_first_pcm", 300.0),
     ]
+
+
+class FakeSocket:
+    def __init__(self, incoming: list[str] | None = None) -> None:
+        self.sent: list[str] = []
+        self.closed = False
+        self.incoming = list(incoming or [])
+
+    async def send(self, data: str) -> None:
+        self.sent.append(data)
+
+    async def recv(self) -> str:
+        return self.incoming.pop(0)
+
+    async def close(self) -> None:
+        self.closed = True
+
+    def __aiter__(self) -> "FakeSocket":
+        return self
+
+    async def __anext__(self) -> str:
+        await asyncio.sleep(3600)
+        raise StopAsyncIteration
+
+
+async def test_gender_restart_opens_new_session_with_gender_and_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter = session()
+    monkeypatch.setenv("VOLCENGINE_SPEECH_API_KEY", "test-key")
+    adapter.initialized = True
+    old_socket = FakeSocket()
+    new_socket = FakeSocket([json.dumps({"type": "session.created"})])
+    adapter.socket = old_socket
+    adapter.reader = asyncio.create_task(asyncio.sleep(60))
+    adapter.history = [
+        ("assistant", "王先生您好，我是晨宝金港店的销售顾问。"),
+        ("user", "你好"),
+        ("assistant", "您好，请问有什么可以帮您？"),
+    ]
+
+    async def fake_connect(*args: object, **kwargs: object) -> FakeSocket:
+        return new_socket
+
+    async def fake_receive() -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("llmautotel.seed_realtime.connect", fake_connect)
+    adapter.receive = fake_receive  # type: ignore[method-assign]
+
+    await adapter.apply_customer_gender("female")
+    task = adapter._restart_task
+    assert task is not None
+    await task
+
+    assert adapter.socket is new_socket
+    assert old_socket.closed is True
+    config = json.loads(new_socket.sent[0])
+    assert config["type"] == "session.create"
+    instructions = config["session"]["instructions"]
+    assert "【客户性别】" in instructions and "女士" in instructions
+    assert "【此前通话记录】" in instructions
+    assert "【会话恢复】" in instructions
+    assert "当前阶段" in instructions
+    assert "不要重新念开场白" in instructions
+    assert "王先生您好" in instructions and "客户：你好" in instructions
+    assert "不要称呼先生、女士" in instructions  # 原系统提示仍在，性别说明覆盖它。
+    assert adapter._pending_gender_note == ""
+    assert adapter.reader is not None and not adapter.reader.done()
+    adapter.reader.cancel()
+    await asyncio.gather(adapter.reader, return_exceptions=True)
+
+
+async def test_seed_restart_instructions_carry_sop_progress() -> None:
+    adapter = session()
+    await adapter.message("assistant", "您好，我是晨宝金港店的销售顾问，想问下您近期有购车计划吗？")
+    await adapter.message("user", "我想买宝马3系，预算50万左右")
+    await adapter.message("assistant", "好的，宝马3系落地大概三十多万。")
+    text = adapter._restart_instructions("【客户性别】经语音分析，客户是女性。")
+    assert "【会话恢复】" in text
+    assert "【此前通话记录】" in text
+    assert "当前阶段：置换需求识别" in text
+    assert "购车计划=yes" in text and "预算=50万" in text
+    assert "下一步建议" in text
+    assert "【客户性别】" in text
+
+
+async def test_gender_waits_for_idle_before_restart() -> None:
+    adapter = session()
+    adapter.initialized = True
+    adapter.socket = FakeSocket()
+    adapter.opening = "您好，我是门店顾问。"
+    await adapter.apply_customer_gender("male")
+    assert adapter._restart_task is None
+    assert "先生" in adapter._pending_gender_note
+
+
+async def test_audio_is_buffered_while_seed_session_restarts() -> None:
+    adapter = session()
+    adapter.socket = FakeSocket()
+    adapter._restarting = True
+    await adapter.send_audio(b"x" * 640)
+    assert bytes(adapter._restart_audio) == b"x" * 640
+    assert adapter.socket.sent == []

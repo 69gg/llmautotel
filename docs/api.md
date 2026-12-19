@@ -9,13 +9,19 @@
 | PUT | `/settings` | 保存完整配置，返回脱敏后的配置 |
 | GET | `/telephony/providers` | 电话 provider 元数据及字段类型，不连接供应商 |
 | GET | `/telephony/inbound` | 本机接听状态；云 `awaiting_callback` 不是实际线路健康检查 |
-| POST | `/telephony/{aliyun或tencent}/inbound` | 正式来电路由，鉴权后争用单会话槽并绑定已有远端通话 |
-| POST | `/telephony/calls` | 显式创建电话，body 为 `provider` 与 `destination`，返回 `call` |
+| POST | `/telephony/{aliyun或tencent}/inbound` | 正式来电路由，鉴权后检查线路和并发上限，再绑定远端通话 |
+| POST | `/telephony/calls` | 显式创建电话，必填 `provider` 与 `destination`，可选 `lead`，返回 `call` |
 | POST | `/telephony/aliyun/llm` | 阿里平台流式模型网关，独立授权码和本通标识验证 |
 | POST | `/telephony/tencent/llm/chat/completions` | 腾讯 OpenAI 兼容模型网关，Bearer 授权码和本通标识验证 |
 | POST | `/telephony/{aliyun或tencent}/events` | 官方最终回执，认证并关联已有电话 |
 | POST | `/calls` | 使用已保存配置开始一通会话，返回 `call` 和 SDK `connection` 参数 |
-| GET | `/calls/active` | 当前会话或 `null` |
+| GET | `/calls/active` | 最近创建的活动会话或 `null` |
+| GET | `/calls/active/list` | 所有活动会话 |
+| GET / POST | `/leads` | 列出线索或按号码保存一条线索 |
+| POST | `/leads/import` | 批量导入，返回去重后的 `imported` 数量 |
+| DELETE | `/leads/{phone}` | 删除指定号码的线索，返回 `deleted` |
+| GET | `/wecom/delivery` | 查询投递进度、异常及切换状态 |
+| POST | `/wecom/account-switch` | 在本机发起、验证或恢复账号切换 |
 | GET | `/calls` | 文字历史摘要列表，按开始时间降序 |
 | GET | `/calls/{id}` | 详细记录，包含脱敏配置快照与文字 |
 | POST | `/calls/{id}/end` | 结束会话；重复结束幂等返回原记录 |
@@ -24,14 +30,14 @@
 | PATCH | `/offer?call_id={id}` | SmallWebRTC trickle ICE 候选 |
 
 配置包含 `conversation.mode`（`consultation` 默认或 `sales`）、`consultation`（`product_info`、`instructions`、`opening`）、旧 `sales`（`style`、`goal`、`product_info`、`instructions`、`opening`）、`asr`、`llm`、`tts`、`voice` 和 `telephony`。两组对话资料独立保留。旧无模式的保存配置升级为咨询，复制产品资料，销售原组不变；省略对话分组保存时保留当前值。模型公共字段为 `base_url`、`model`、`timeout_seconds`。ASR 增加 `language`；TTS 增加 `voice`、`sample_rate`、可选语气 `instructions`，以及 `streaming_input`（默认 `true`，仅 DeepSeek 使用）。销售 `style` 为 `conversational`（默认）或 `direct`。语音配置为 `vad_start_seconds`、`vad_stop_seconds`、`vad_confidence`、`response_chunking`（`first_clause` 默认或 `sentence`）、`first_clause_min_chars`（4–40，默认 8）、`response_target_ms`（100–10000，默认 1000）。新配置静音默认 0.3 秒，已存阈值保留。
-ASR / TTS 还可设置 `protocol` 为 `openai`（默认）、`mimo` 或 `deepseek`；MiMo ASR 语言为 `auto/zh/en`，MiMo 和 DeepSeek TTS 采样率须为 24000。DeepSeek 工具接口不需要模型名，ASR 不发送语言；TTS 音色只接受 `stella/tide` 或空值（服务默认），不发送 `instructions`。DeepSeek TTS 默认双向 WebSocket，关闭 `streaming_input` 时走 HTTP；ASR 官方不支持流式，仍停口后上传 WAV，详见 [DeepSeek 语音](deepseek-audio.md)。LLM 的可选 `thinking` 为 `enabled/disabled/null`，`reasoning_effort` 为 `none/low/medium/high/max/null`；`null` 表示省略参数并使用服务默认。应用不设置 token 输出上限。
+ASR / TTS 还可设置 `protocol` 为 `openai`（默认）、`mimo` 或 `deepseek`；MiMo ASR 语言为 `auto/zh/en`，MiMo 和 DeepSeek TTS 采样率须为 24000。DeepSeek 工具接口不需要模型名，ASR 不发送语言；TTS 音色只接受 `stella/tide` 或空值（服务默认），不发送 `instructions`。DeepSeek TTS 默认双向 WebSocket，关闭 `streaming_input` 时走 HTTP；ASR 官方不支持流式，仍停口后上传 WAV，详见 [DeepSeek 语音](deepseek-audio.md)。LLM 的可选 `thinking` 为 `enabled/disabled/null`，`reasoning_effort` 为 `none/low/medium/high/max/null`；`null` 表示省略参数并使用服务默认。按线索生成开场白的独立请求设置 `max_tokens=160`，企微回复请求不传该参数。
 
 保存模型密钥时：省略 `api_key` 表示保持原值，字符串表示替换，`null` 表示清除。保存时不要携带只读字段 `api_key_set`。配置允许暂存空字段；开始通话前检查必要配置。
 
 校验错误返回 HTTP 422，`detail` 列表仅包含字段位置、错误类型与说明，不回显输入值。
 API 根地址必须使用 HTTP / HTTPS、有效端口，不包含 URL 凭据、查询参数或片段；ASR 语言使用 Pipecat 支持的语言代码。
 
-开始原生／网页会话前要求当前模式的产品资料（销售额外要求目标）、三个服务地址、非 DeepSeek 音频接口的模型名，以及非 DeepSeek TTS 的音色。云托管模式只要求本机 LLM 及当前模式资料，平台负责 ASR／TTS。密钥允许留空以接入无鉴权的本机服务。网页、外呼与来电共用一通限制，竞争返回 HTTP 409；原生来电忙线拒接，云拒接格式见下文。新配置只影响下一通。POST `/calls` 返回的 `connection` 可交给 Pipecat SDK `connect()`；默认无外部 ICE 服务器。运行环境的 `LLMAUTOTEL_ICE_SERVERS` 可设置 STUN／TURN，后端及 `connection.iceConfig.iceServers` 使用同一配置。中继密码仅用于本次协商，不写入 `call`、历史或配置回读；浏览器建立连接需要收到该密码。详情见 [服务器部署](server-deployment.md)。
+开始原生／网页会话前要求当前模式的产品资料（销售额外要求目标）、三个服务地址、非 DeepSeek 音频接口的模型名，以及非 DeepSeek TTS 的音色。云托管模式只要求本机 LLM 及当前模式资料，平台负责 ASR／TTS。密钥允许留空以接入无鉴权的本机服务。网页和电话可并发，同一电话线路互斥。达到并发上限时返回 HTTP 409；原生来电忙线拒接，云拒接格式见下文。新配置只影响下一通。POST `/calls` 返回的 `connection` 可交给 Pipecat SDK `connect()`；默认无外部 ICE 服务器。运行环境的 `LLMAUTOTEL_ICE_SERVERS` 可设置 STUN／TURN，后端及 `connection.iceConfig.iceServers` 使用同一配置。中继密码仅用于本次协商，不写入 `call`、历史或配置回读；浏览器建立连接需要收到该密码。详情见 [服务器部署](server-deployment.md)。
 
 结束接口可省略 body，默认原因为 `user_hangup`；也可发送 `{ "reason": "connection_lost" }`。已有结束原因不被后到请求覆盖。SDK 状态与已提交文字通过 RTVI 数据通道同步，见 [语音管线](voice.md)。
 
@@ -40,6 +46,20 @@ API 根地址必须使用 HTTP / HTTPS、有效端口，不包含 URL 凭据、�
 会话状态为 `connecting`、`active`、`ended` 或 `failed`。详细记录包含时间、原因、`state`、`channel`、`provider`、`direction`、`caller`、`destination`、`remote_id`、`settings`、`transcript`。`channel` 为 `browser`（旧记录默认）或 `telephone`；电话 `direction` 为 `inbound/outbound`，来电主叫保存在 `caller`、接听号码在 `destination`。旧电话无方向时视为外呼。摘要增加 `conversation_mode`，旧历史默认销售。云来电路由发生于振铃时，不代表已经接听。文字项包含 `role`、`text`、`timestamp`、`interrupted`；中断项可能无正文，被打断生成稿以未完整播放的内部背景保留，不冒充已说内容。内部标记在 TTS 前过滤。旧文字保持原样，不保存录音或密钥。
 
 网页语音未完成连接的预留槽位默认 30 秒后释放，可通过 `LLMAUTOTEL_CONNECTION_TIMEOUT_SECONDS` 配置。电话使用各 provider 的拨号、媒体或回执超时，该环境变量不控制电话。正常退出会结束活动会话；意外终止后再次启动会将未结束的历史标为 `failed` / `server_restarted`。
+
+## 线索与开场白
+
+`POST /api/leads/import` 接收 `{"leads":[{"手机号码":"13800000001","意向车型":"示例车","购车预算":"20万"}]}`。系统清理号码中的分隔符和中国区号，跳过空号码，同批同号码保留最后一条。单条保存缺少号码时返回 422。
+
+`POST /api/calls` 和 `POST /api/telephony/calls` 可传 `lead` 对象。省略时，浏览器试呼随机取一条，电话按目标号码查询。无匹配记录时使用通用开场。模型未配置或生成失败时由门店资料与线索拼接开场。SOP 发布会清空销售固定开场白。
+
+## 企微投递与账号切换
+
+自动回复先匹配会话、发送者和消息中的别名。白名单未命中时补查网关缓存名片。队列保存匹配标识，恢复任务和提交前按当前名单复查。系统按网关及登录账号保存进度，逐段确认回复。回执不明确时先查询原任务，避免重复发送。
+
+用 `python -m llmautotel.wecom.delivery_admin --database /path/to/wecom-delivery.sqlite3 list` 查看待处理任务。可用 `--outbox` 指定网关数据库。人工接管、完成和核对未送达分别使用 `handoff`、`done`、`verified-missing`。
+
+账号切换仅接受本机请求。按 `begin`、`verify`、`resume` 顺序提交 `action` 和最新 `revision`，初始版本从投递状态的 `account_switch` 读取。请求头 `X-Switch-Signature` 使用企微网关令牌作为密钥，对 `switch-v1`、一个零字节与原始请求体拼接后的字节计算 HMAC-SHA256，使用小写十六进制。存在未处理任务、身份变化或版本过期时返回 409。
 
 ## 端到端实时语音配置
 

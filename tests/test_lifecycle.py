@@ -131,6 +131,14 @@ async def test_manager_hangup_commits_final_played_sentence_from_real_pipeline(
     settings = configured_settings()
     settings.sales.opening = ""
     await store.save_settings(settings)
+
+    async def no_opening(settings: AppSettings, lead: object) -> str:
+        return ""
+
+    # 固定开场白已取消，但本用例要验证“开场白为空时由模型自己开口”的链路，
+    # 因此这里显式让本通电话的开场白生成返回空。
+    monkeypatch.setattr("llmautotel.sessions.generate_opening", no_opening)
+    monkeypatch.setattr("llmautotel.sessions.fallback_opening", lambda settings, lead: "")
     recorder = VoiceRecorder()
     transport = LocalTransport(recorder)
     services = FixtureServices(Passthrough(), ControlledLLM(block_first=True), ControlledTTS())

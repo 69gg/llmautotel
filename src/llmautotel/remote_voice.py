@@ -28,6 +28,7 @@ from pipecat.workers.runner import WorkerRunner
 from websockets.asyncio.client import ClientConnection, connect
 
 from llmautotel.ambient import AmbientNoiseProcessor, attach_continuous_ambience
+from llmautotel.gender import GenderResult, GenderTap
 from llmautotel.models import AppSettings, TokenUsage, TurnLatency, parse_usage_payload
 from llmautotel.playback import SpeechPlaybackSpeed
 from llmautotel.voice import VoiceCallbacks
@@ -125,6 +126,7 @@ class RemoteVoiceSession:
         self.generation = 0
         self.reason: str | None = None
         self.input = _RelayInput(self)
+        self._gender_tap = GenderTap(self.settings.voice, self._handle_gender)
         self._pending_in_audio_bytes = 0
         self._pending_out_audio_bytes = 0
 
@@ -207,6 +209,15 @@ class RemoteVoiceSession:
             return
         await self.send({"type": "start", "settings": remote_snapshot(self.settings)})
         self.initialized = True
+
+    async def _handle_gender(self, result: GenderResult) -> None:
+        if self.callbacks.on_gender is not None:
+            await self.callbacks.on_gender(result.gender, result.confidence)
+        await self.apply_customer_gender(result.gender)
+
+    async def apply_customer_gender(self, gender: str) -> None:
+        """把识别出的客户性别告知远端模型；不支持中途更新的线路保持原样。"""
+        return
 
     async def fail(self, message: str) -> None:
         if self.reason is not None:
@@ -321,6 +332,7 @@ class RemoteVoiceSession:
             pipeline = Pipeline(
                 [
                     self.transport.input(),
+                    self._gender_tap,
                     self.input,
                     SpeechPlaybackSpeed(self.settings.voice.playback_speed),
                     *phone_ambient,
@@ -376,6 +388,7 @@ class RemoteVoiceSession:
     async def stop(self, reason: str = "user_hangup") -> None:
         if self.reason is None:
             self.reason = reason
+        await self._gender_tap.stop()
         if self.socket is not None:
             await self.socket.close()
         if self.worker is not None:

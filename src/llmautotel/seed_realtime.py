@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 from pipecat.frames.frames import InterruptionFrame, TTSStartedFrame
 from websockets.asyncio.client import ClientConnection, connect
 
+from llmautotel.dialogue import DialogueManager
+from llmautotel.gender import gender_note
 from llmautotel.models import AppSettings, LatencyPart, TurnLatency
 from llmautotel.remote_voice import RemoteVoiceSession
 from llmautotel.voice import VoiceCallbacks, conversation_prompt
@@ -72,11 +74,21 @@ class SeedRealtimeSession(RemoteVoiceSession):
         self.asr_item: str | None = None
         self.asr_started_at: float | None = None
         self.asr_completed_at: float | None = None
+        self.history: list[tuple[str, str]] = []
+        self._dialogue = DialogueManager(self.settings)
+        self._pending_gender_note = ""
+        self._restarting = False
+        self._restart_task: asyncio.Task[None] | None = None
+        self._restart_audio = bytearray()
+        self._restart_attempts = 0
+        self._response_active = False
 
-    async def connect_provider(self) -> ClientConnection:
+    async def _open_socket(self, instructions: str) -> ClientConnection:
         key = os.environ.get("VOLCENGINE_SPEECH_API_KEY")
         if not key:
             raise ValueError("missing_api_key")
+        config = session_config(self.settings, self.input_rate, self.output_rate)
+        config["instructions"] = instructions
         async with asyncio.timeout(10):
             socket = await connect(
                 ENDPOINT,
@@ -90,12 +102,7 @@ class SeedRealtimeSession(RemoteVoiceSession):
             try:
                 await socket.send(
                     json.dumps(
-                        {
-                            "type": "session.create",
-                            "session": session_config(
-                                self.settings, self.input_rate, self.output_rate
-                            ),
-                        },
+                        {"type": "session.create", "session": config},
                         ensure_ascii=False,
                     )
                 )
@@ -105,6 +112,11 @@ class SeedRealtimeSession(RemoteVoiceSession):
                 await socket.close()
                 raise
         return socket
+
+    async def connect_provider(self) -> ClientConnection:
+        return await self._open_socket(
+            session_config(self.settings, self.input_rate, self.output_rate)["instructions"]
+        )
 
     async def initialize(self, source: Any) -> None:
         if self.initialized or self.reason is not None:
@@ -116,8 +128,144 @@ class SeedRealtimeSession(RemoteVoiceSession):
             self.opening_at = perf_counter()
             await self.send({"type": "speech_text_buffer.commit", "text": self.opening})
 
+    async def apply_customer_gender(self, gender: str) -> None:
+        """性别结果通过"新开一个 Seed 会话"生效。
+
+        Seed-Realtime 会忽略通话中途的 session.update / conversation.item.create，
+        但在全新会话的初始 instructions 里写入性别与历史对话会被采纳。因此等当前回复
+        播放完（空闲）后，新开一条连接并把【此前通话记录 + 性别】写进初始 instructions，
+        再把重连期间缓冲的客户音频补发过去；新会话失败则回退到原连接继续通话。
+        """
+        if self.socket is None or not self.initialized or self.reason is not None:
+            return
+        note = gender_note(gender)
+        if not note:
+            return
+        self._pending_gender_note = note
+        self._maybe_restart()
+
+    def _idle_for_restart(self) -> bool:
+        return (
+            not self._restarting
+            and not self.opening
+            and not self._response_active
+            and not self.audio_started
+            and not self.pending_replies
+        )
+
+    def _maybe_restart(self) -> None:
+        if (
+            not self._pending_gender_note
+            or not self._idle_for_restart()
+            or self._restart_task is not None
+            or self.reason is not None
+            or self.socket is None
+            or self._restart_attempts >= 2
+        ):
+            return
+        self._restart_attempts += 1
+        self._restarting = True
+        self._restart_audio.clear()
+        self._restart_task = asyncio.create_task(
+            self._restart_with_gender(self._pending_gender_note)
+        )
+
+    def _restart_instructions(self, note: str) -> str:
+        base = session_config(self.settings, self.input_rate, self.output_rate)["instructions"]
+        parts = [base]
+        lines: list[str] = []
+        for role, text in self.history:
+            if not text.strip():
+                continue
+            speaker = "客户" if role == "user" else "你"
+            lines.append(f"{speaker}：{text.strip()[:800]}")
+        if lines:
+            parts.append(
+                "【此前通话记录】下面是你已经和客户说过的内容（按时间顺序，仅用于承接对话）：\n"
+                + "\n".join(lines[-12:])
+                + "\n请接着这段对话继续，不要重复开场白，也不要把这份记录念给客户。"
+            )
+        if self.settings.conversation.mode == "sales":
+            try:
+                progress = self._dialogue.guidance()
+            except Exception:
+                progress = ""
+            resume = (
+                "【会话恢复】本会话是你上一段通话的延续（原会话因系统重开而恢复）。"
+                "上面的【此前通话记录】是你和客户已经说过的话：请从中断的位置继续，"
+                "不要重新念开场白，不要重复已经完成的步骤，不要退回最初的线索获客，"
+                "而是按下面的当前进度与下一步建议推进。\n"
+            )
+            parts.append(resume + (progress or ""))
+        parts.append(note)
+        return "\n".join(parts)
+
+    async def _restart_with_gender(self, note: str) -> None:
+        old_socket = self.socket
+        old_reader = self.reader
+        new_socket: ClientConnection | None = None
+        try:
+            if old_reader is not None:
+                old_reader.cancel()
+                await asyncio.gather(old_reader, return_exceptions=True)
+            new_socket = await self._open_socket(self._restart_instructions(note))
+            if self.reason is not None:
+                await new_socket.close()
+                return
+            self.generation += 1
+            self.active_response = None
+            self._response_active = False
+            self.audio_response = None
+            self.pending_replies.clear()
+            self.reply_parts.clear()
+            self.audio_started = False
+            self.opening = ""
+            self.opening_at = None
+            self.response_at = None
+            self.text_at = None
+            self.synthesis_at = None
+            self.asr_item = None
+            self.asr_started_at = None
+            self.asr_completed_at = None
+            self.socket = new_socket
+            new_socket = None
+            if old_socket is not None:
+                await old_socket.close()
+            self.reader = asyncio.create_task(self.receive())
+            self._pending_gender_note = ""
+            self._restarting = False
+            await self.state("listening")
+            buffered = bytes(self._restart_audio)
+            self._restart_audio.clear()
+            if buffered:
+                await self.send_audio(buffered)
+        except asyncio.CancelledError:
+            if new_socket is not None:
+                await new_socket.close()
+            raise
+        except Exception:
+            if new_socket is not None:
+                await new_socket.close()
+            # 新会话没建立成功：回到原连接继续通话（性别暂不生效，下次空闲再试）。
+            self._restarting = False
+            self._restart_audio.clear()
+            if self.reason is None and old_socket is not None:
+                self.socket = old_socket
+                if self.reader is None or self.reader.done():
+                    self.reader = asyncio.create_task(self.receive())
+        finally:
+            self._restart_task = None
+
     async def send_audio(self, audio: bytes) -> None:
         if self.reason is not None:
+            return
+        if self._restarting:
+            # 重连期间先缓冲客户音频，新会话就绪后补发，避免丢话。
+            self._restart_audio.extend(audio)
+            if len(self._restart_audio) > RemoteVoiceSession.input_rate * 2 * 10:
+                del self._restart_audio[
+                    : len(self._restart_audio) - RemoteVoiceSession.input_rate * 20
+                ]
             return
         try:
             self.pending_pcm.extend(audio)
@@ -136,6 +284,12 @@ class SeedRealtimeSession(RemoteVoiceSession):
             await self.fail("Seed-Realtime 上行音频连接已断开。")
 
     async def message(self, role: str, value: str, *, interrupted: bool = False) -> None:
+        if value.strip():
+            self.history.append((role, value))
+            try:
+                self._dialogue.observe(role, value)
+            except Exception:
+                pass
         if value.strip() or interrupted:
             await self.transcript(
                 {
@@ -153,11 +307,13 @@ class SeedRealtimeSession(RemoteVoiceSession):
             await self.message("assistant", reply)
             if not self.pending_replies and not self.audio_started:
                 await self.state("listening")
+                self._maybe_restart()
 
     async def interrupt(self) -> None:
         interrupted = self.audio_started or bool(self.pending_replies) or bool(self.reply_parts)
         self.generation += 1
         self.active_response = None
+        self._response_active = False
         self.audio_response = None
         self.pending_replies.clear()
         self.reply_parts.clear()
@@ -169,6 +325,17 @@ class SeedRealtimeSession(RemoteVoiceSession):
         if interrupted:
             await self.message("assistant", "", interrupted=True)
         await self.state("listening")
+        self._maybe_restart()
+
+    async def stop(self, reason: str = "user_hangup") -> None:
+        task = self._restart_task
+        self._restart_task = None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await super().stop(reason)
+        if self.socket is not None:
+            await self.socket.close()
 
     async def record_first_pcm(self, received_at: float) -> None:
         opening = bool(self.opening)
@@ -221,6 +388,7 @@ class SeedRealtimeSession(RemoteVoiceSession):
         question = event.get("question_id")
         if kind == "response.created":
             self.active_response = question
+            self._response_active = True
             self.response_at = received_at
             self.text_at = None
             self.synthesis_at = None
@@ -288,6 +456,12 @@ class SeedRealtimeSession(RemoteVoiceSession):
                     self.opening_at = None
                     self.audio_started = False
                     await self.drain(marker)
+                # 音频已生成完毕；播放完成后 played() 会把状态切回 listening。
+                self._response_active = False
+        elif kind == "response.done":
+            if question is not None and question == self.active_response:
+                self._response_active = False
+            self._maybe_restart()
         if usage := (event.get("usage") or (event.get("response") or {}).get("usage")):
             await self.emit_usage(usage)
 

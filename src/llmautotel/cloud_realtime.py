@@ -20,6 +20,7 @@ from pipecat.audio.vad.vad_analyzer import VADParams, VADState
 from pipecat.frames.frames import InterruptionFrame, TTSStartedFrame
 from websockets.asyncio.client import ClientConnection, connect
 
+from llmautotel.gender import gender_note
 from llmautotel.models import AppSettings, CloudRealtimeProvider, LatencyPart, TurnLatency
 from llmautotel.remote_voice import RemoteVoiceSession
 from llmautotel.voice import VoiceCallbacks, conversation_prompt
@@ -73,9 +74,16 @@ class RealtimeConfigurationError(ValueError):
 
 
 def session_options(
-    settings: AppSettings, provider: CloudRealtimeProvider, model: str, voice: str
+    settings: AppSettings,
+    provider: CloudRealtimeProvider,
+    model: str,
+    voice: str,
+    *,
+    extra_instructions: str = "",
 ) -> dict[str, Any]:
     instructions = conversation_prompt(settings, auto_hangup=False)
+    if extra_instructions:
+        instructions = instructions + "\n" + extra_instructions
     opening = settings.active_conversation.opening.strip()
     silence_ms = round(settings.voice.vad_stop_seconds * 1000)
     vad: dict[str, Any] = {"type": "server_vad", "silence_duration_ms": silence_ms}
@@ -244,6 +252,24 @@ class CloudRealtimeSession(RemoteVoiceSession):
                 await socket.close()
                 raise
         return socket
+
+    async def apply_customer_gender(self, gender: str) -> None:
+        if self.socket is None or not self.initialized:
+            return
+        note = gender_note(gender)
+        if not note:
+            return
+        config = self.settings.voice.realtime.get(self.provider)
+        _label, _key, default_model, default_voice = PROVIDERS[self.provider]
+        model = (config.model.strip() if config else "") or default_model
+        voice = (config.voice.strip() if config else "") or default_voice
+        try:
+            options = session_options(
+                self.settings, self.provider, model, voice, extra_instructions=note
+            )
+            await self.send(event_payload(self.provider, "session.update", session=options))
+        except Exception:
+            pass
 
     async def initialize(self, source: Any) -> None:
         if self.initialized or self.reason is not None:

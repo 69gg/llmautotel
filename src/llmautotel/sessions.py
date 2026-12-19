@@ -15,6 +15,7 @@ from aiortc import RTCIceServer
 from fastapi import HTTPException
 
 from llmautotel.knowledge import knowledge_models
+from llmautotel.lead import LeadInfo, fallback_opening, generate_opening
 from llmautotel.models import AppSettings, CallRecord, TokenUsage, TranscriptEntry, TurnLatency
 from llmautotel.outbound import check_dial_allowed, now_local, outcome_from_record
 from llmautotel.profile import extract_profile
@@ -143,7 +144,7 @@ class SessionManager:
                 return active
         return None
 
-    async def start(self, *, account: str = "") -> dict[str, Any]:
+    async def start(self, *, account: str = "", lead: LeadInfo | None = None) -> dict[str, Any]:
         async with self._lock:
             if len(self._calls) >= self._max_concurrent_calls:
                 raise HTTPException(409, "当前并发通话数已达上限，请稍后再试")
@@ -151,6 +152,10 @@ class SessionManager:
             missing = settings.missing_call_fields()
             if missing:
                 raise HTTPException(422, "请先配置：" + "、".join(missing))
+            if lead is None:
+                # 浏览器试呼没有号码：默认从已导入线索里随机挑一条来生成开场白。
+                lead = await self.store.random_lead()
+            settings = await self._with_lead(settings, lead)
             record = CallRecord(
                 id=str(uuid4()),
                 started_at=now(),
@@ -178,8 +183,32 @@ class SessionManager:
                 },
             }
 
+    async def _with_lead(self, settings: AppSettings, lead: LeadInfo | None) -> AppSettings:
+        """为这一通电话按线索生成开场白（没有线索时为通用开场白）。
+
+        固定开场白已取消：开场白不再取店铺全局配置，而是每通电话按线索/门店资料生成。
+        """
+        target = lead if lead is not None else LeadInfo()
+        generated = await generate_opening(settings, target)
+        opening = generated or fallback_opening(settings, target)
+        updates: dict[str, object] = {}
+        if lead is not None:
+            updates["lead"] = lead
+        if settings.conversation.mode == "sales":
+            updates["sales"] = settings.sales.model_copy(update={"opening": opening})
+        else:
+            updates["consultation"] = settings.consultation.model_copy(
+                update={"opening": opening}
+            )
+        return settings.model_copy(update=updates)
+
     async def start_phone(
-        self, provider: TelephonyProviderName, number: str, *, account: str = ""
+        self,
+        provider: TelephonyProviderName,
+        number: str,
+        *,
+        account: str = "",
+        lead: LeadInfo | None = None,
     ) -> dict[str, Any]:
         """按电话线路独立占槽，支持与浏览器多路语音通话并发。"""
         from llmautotel.telephony.factory import missing_phone_fields
@@ -190,6 +219,10 @@ class SessionManager:
             if len(self._calls) >= self._max_concurrent_calls:
                 raise HTTPException(409, "当前并发通话数已达上限，请稍后再试")
             settings = await self.store.get_settings()
+            if lead is None:
+                lead = await self.store.get_lead(number)
+            # 电话不随机猜测来电人身份：号码匹配不到线索时使用通用开场白。
+            settings = await self._with_lead(settings, lead)
             if not getattr(settings.telephony, provider).enabled:
                 raise HTTPException(422, "所选电话 provider 未启用")
             missing = missing_phone_fields(settings, provider)
@@ -436,12 +469,21 @@ class SessionManager:
                 active.record.usage = active.record.usage.add(delta)
                 await self.store.save_call(active.record)
 
+        async def on_gender(gender: str, confidence: float) -> None:
+            async with self._lock:
+                if self._calls.get(active.record.id) is not active:
+                    return
+                active.record.customer_gender = gender
+                await self.store.save_call(active.record)
+
         reason = "disconnected"
         try:
             async with self._lock:
                 if self._calls.get(active.record.id) is not active or active.closing:
                     return
-            callbacks = VoiceCallbacks(on_state, on_message, on_error, on_latency, on_usage)
+            callbacks = VoiceCallbacks(
+                on_state, on_message, on_error, on_latency, on_usage, on_gender
+            )
             if active.incoming is not None:
                 active.voice = self._incoming_factory(
                     active.incoming, active.record.id, active.settings, callbacks

@@ -158,7 +158,8 @@ def test_prompt_includes_colloquial_particles_and_surname_addressing() -> None:
         assert "口语化与语气词" in prompt
         assert "询问姓氏与自然称呼" in prompt
         assert "您贵姓" in prompt
-        assert "自然用这个称呼" in prompt
+        assert "只知道姓氏、不知道性别时继续称呼‘您’" in prompt
+        assert "叫我王先生" in prompt
 
     settings.sales.instructions = "## 自定义 SOP\n问一下您有购车计划吗先生/女士？"
     sop_prompt = sales_system_prompt(settings)

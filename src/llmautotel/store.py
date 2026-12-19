@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from llmautotel.lead import LeadInfo, normalize_phone
 from llmautotel.models import AppSettings, CallRecord
 
 
@@ -39,6 +40,11 @@ class Store:
                     do_not_call INTEGER NOT NULL DEFAULT 0,
                     do_not_call_reason TEXT NOT NULL DEFAULT '',
                     updated_at TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE IF NOT EXISTS leads (
+                    phone TEXT PRIMARY KEY,
+                    body TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
                 );
             """)
 
@@ -229,6 +235,86 @@ class Store:
             ]
 
         return await asyncio.to_thread(read)
+
+    async def save_lead(self, lead: LeadInfo) -> None:
+        if not lead.phone:
+            raise ValueError("线索缺少手机号码")
+
+        stamp = datetime.now(UTC).isoformat()
+        body = lead.model_dump_json()
+
+        def write() -> None:
+            with self._connect() as connection:
+                connection.execute(
+                    "INSERT INTO leads(phone, body, updated_at) VALUES(?,?,?)"
+                    " ON CONFLICT(phone) DO UPDATE SET body = excluded.body,"
+                    " updated_at = excluded.updated_at",
+                    (lead.phone, body, stamp),
+                )
+
+        await asyncio.to_thread(write)
+
+    async def import_leads(self, leads: list[LeadInfo]) -> int:
+        unique = {lead.phone: lead for lead in leads if lead.phone}
+        stamp = datetime.now(UTC).isoformat()
+
+        def write() -> None:
+            with self._connect() as connection:
+                connection.executemany(
+                    "INSERT INTO leads(phone, body, updated_at) VALUES(?,?,?)"
+                    " ON CONFLICT(phone) DO UPDATE SET body = excluded.body,"
+                    " updated_at = excluded.updated_at",
+                    [(phone, lead.model_dump_json(), stamp) for phone, lead in unique.items()],
+                )
+
+        await asyncio.to_thread(write)
+        return len(unique)
+
+    async def get_lead(self, phone: str) -> LeadInfo | None:
+        key = normalize_phone(phone)
+        if not key:
+            return None
+
+        def read() -> LeadInfo | None:
+            with self._connect() as connection:
+                row = connection.execute(
+                    "SELECT body FROM leads WHERE phone = ?", (key,)
+                ).fetchone()
+            return LeadInfo.model_validate_json(row[0]) if row else None
+
+        return await asyncio.to_thread(read)
+
+    async def random_lead(self) -> LeadInfo | None:
+        """浏览器试呼等没有号码的场景：随机挑一条已导入线索来生成开场白。"""
+
+        def read() -> LeadInfo | None:
+            with self._connect() as connection:
+                row = connection.execute(
+                    "SELECT body FROM leads ORDER BY RANDOM() LIMIT 1"
+                ).fetchone()
+            return LeadInfo.model_validate_json(row[0]) if row else None
+
+        return await asyncio.to_thread(read)
+
+    async def list_leads(self) -> list[LeadInfo]:
+        def read() -> list[LeadInfo]:
+            with self._connect() as connection:
+                rows = connection.execute(
+                    "SELECT body FROM leads ORDER BY updated_at DESC"
+                ).fetchall()
+            return [LeadInfo.model_validate_json(row[0]) for row in rows]
+
+        return await asyncio.to_thread(read)
+
+    async def delete_lead(self, phone: str) -> bool:
+        key = normalize_phone(phone)
+
+        def delete() -> bool:
+            with self._connect() as connection:
+                cursor = connection.execute("DELETE FROM leads WHERE phone = ?", (key,))
+                return cursor.rowcount > 0
+
+        return await asyncio.to_thread(delete)
 
     async def get_call(self, call_id: str) -> CallRecord | None:
         def read() -> CallRecord | None:

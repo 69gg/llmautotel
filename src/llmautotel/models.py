@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationInfo, field_validator
 
 from llmautotel.knowledge import KnowledgeSettings
+from llmautotel.lead import LeadInfo
 from llmautotel.outbound import OutboundSettings
 from llmautotel.sop import SopWorkbench, dealer_sop_graph
 from llmautotel.telephony.settings import TelephonySettings
@@ -137,6 +138,10 @@ class VoiceSettings(StrictModel):
     response_chunking: Literal["first_clause", "sentence"] = "first_clause"
     first_clause_min_chars: int = Field(default=8, ge=4, le=40)
     response_target_ms: int = Field(default=1000, ge=100, le=10000)
+    gender_detection_enabled: bool = True
+    gender_service_url: str = "http://127.0.0.1:8766"
+    gender_sample_seconds: float = Field(default=2.0, ge=1.0, le=5.0)
+    gender_min_confidence: float = Field(default=0.6, ge=0.5, le=1.0)
 
 
 class AppSettings(StrictModel):
@@ -152,6 +157,8 @@ class AppSettings(StrictModel):
     knowledge: KnowledgeSettings = Field(default_factory=KnowledgeSettings)
     outbound: OutboundSettings = Field(default_factory=OutboundSettings)
     sop: SopWorkbench = Field(default_factory=dealer_sop_graph)
+    # 仅随单通电话的配置副本传入；全局设置里始终为空，不会被保存。
+    lead: LeadInfo | None = None
 
     @property
     def active_conversation(self) -> SalesSettings | ConsultationSettings:
@@ -287,3 +294,4 @@ class CallRecord(StrictModel):
     destination: str | None = None
     remote_id: str | None = None
     state: str = "connecting"
+    customer_gender: str = ""

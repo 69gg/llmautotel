@@ -1,6 +1,8 @@
 """HTTP 服务和同源前端。"""
 
 import asyncio
+import hmac
+import json
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -21,6 +23,7 @@ from llmautotel.auth import configured_accounts, resolve_account
 from llmautotel.brochure import BrochureError, extract_brochure
 from llmautotel.config import RuntimeConfig
 from llmautotel.knowledge import Brochure, touch
+from llmautotel.lead import LeadInfo
 from llmautotel.models import AppSettings, CallRecord
 from llmautotel.sessions import SessionManager
 from llmautotel.sop import SopError, SopPublish, SopWorkbench, compile_sop
@@ -29,7 +32,7 @@ from llmautotel.store import Store
 from llmautotel.telephony.catalog import provider_catalog
 from llmautotel.telephony.service import IncomingService
 from llmautotel.telephony.settings import TelephonyProviderName
-from llmautotel.wecom.client import WeComGatewayError
+from llmautotel.wecom.client import SwitchError, WeComGatewayError
 from llmautotel.wecom.llm import WeComLLMError
 from llmautotel.wecom.service import WeComService
 
@@ -80,9 +83,7 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
 
     @app.get("/api/usage")
     async def usage_summary(request: Request) -> dict[str, Any]:
-        return await request.app.state.store.usage_summary(
-            known_accounts=configured_accounts()
-        )
+        return await request.app.state.store.usage_summary(known_accounts=configured_accounts())
 
     @app.get("/api/settings")
     async def get_settings(request: Request) -> dict[str, Any]:
@@ -170,6 +171,44 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
     @app.get("/api/wecom/status")
     async def wecom_status(request: Request) -> dict[str, Any]:
         return await request.app.state.wecom.status()
+
+    @app.get("/api/wecom/delivery")
+    async def wecom_delivery(request: Request) -> dict[str, Any]:
+        return await request.app.state.wecom.delivery_status()
+
+    @app.post("/api/wecom/account-switch")
+    async def wecom_switch(request: Request) -> Response:
+        if not request.client or request.client.host not in ("127.0.0.1", "::1"):
+            raise HTTPException(403)
+        raw = await request.body()
+        token = (await request.app.state.store.get_settings()).wecom.token_value()
+        signature = request.headers.get("x-switch-signature", "").encode()
+        if (
+            not token
+            or len(raw) > 256
+            or not hmac.compare_digest(
+                signature,
+                hmac.new(token.encode(), b"switch-v1\0" + raw, "sha256").hexdigest().encode(),
+            )
+        ):
+            raise HTTPException(403)
+        try:
+            body = json.loads(raw)
+            if (
+                not isinstance(body, dict)
+                or set(body) != {"action", "revision"}
+                or not all(isinstance(v, str) for v in body.values())
+            ):
+                raise ValueError
+        except ValueError:
+            raise HTTPException(400) from None
+        headers = {"Cache-Control": "no-store"}
+        try:
+            return JSONResponse(
+                await request.app.state.wecom.switch_account(**body), headers=headers
+            )
+        except SwitchError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409, headers=headers)
 
     @app.get("/api/wecom/conversations")
     async def wecom_conversations(request: Request) -> dict[str, Any]:
@@ -276,13 +315,15 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
         return cloud_inbound_response(provider, response_config, record.id)
 
     @app.post("/api/calls", status_code=201)
-    async def start_call(request: Request) -> dict[str, Any]:
-        return await request.app.state.sessions.start(account=resolve_account(request))
+    async def start_call(request: Request, body: StartCallRequest | None = None) -> dict[str, Any]:
+        return await request.app.state.sessions.start(
+            account=resolve_account(request), lead=body.lead if body else None
+        )
 
     @app.post("/api/telephony/calls", status_code=201)
     async def start_phone(body: PhoneRequest, request: Request) -> dict[str, Any]:
         return await request.app.state.sessions.start_phone(
-            body.provider, body.destination, account=resolve_account(request)
+            body.provider, body.destination, account=resolve_account(request), lead=body.lead
         )
 
     async def cloud_completion(
@@ -425,9 +466,7 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
         return profile
 
     @app.get("/api/crm/exports")
-    async def crm_export(
-        request: Request, format: Literal["csv", "jsonl"] = "jsonl"
-    ) -> Response:
+    async def crm_export(request: Request, format: Literal["csv", "jsonl"] = "jsonl") -> Response:
         from llmautotel.crm import format_csv, format_jsonl
 
         rows = await request.app.state.store.list_profiles()
@@ -461,6 +500,29 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
             raise HTTPException(422, "号码须为 3 至 20 位数字")
         await request.app.state.store.set_do_not_call(number, body.enabled, body.reason)
         return {"number": number, "do_not_call": body.enabled}
+
+    class LeadImportRequest(BaseModel):
+        leads: list[LeadInfo] = Field(default_factory=list)
+
+    @app.get("/api/leads")
+    async def list_leads(request: Request) -> list[dict[str, Any]]:
+        return [lead.model_dump(mode="json") for lead in await request.app.state.store.list_leads()]
+
+    @app.post("/api/leads/import")
+    async def import_leads(body: LeadImportRequest, request: Request) -> dict[str, Any]:
+        count = await request.app.state.store.import_leads(body.leads)
+        return {"imported": count}
+
+    @app.post("/api/leads")
+    async def save_lead(body: LeadInfo, request: Request) -> dict[str, Any]:
+        if not body.phone:
+            raise HTTPException(422, "线索缺少手机号码")
+        await request.app.state.store.save_lead(body)
+        return {"phone": body.phone, "saved": True}
+
+    @app.delete("/api/leads/{phone}")
+    async def delete_lead(phone: str, request: Request) -> dict[str, Any]:
+        return {"phone": phone, "deleted": await request.app.state.store.delete_lead(phone)}
 
     @app.post("/api/calls/{call_id}/end")
     async def end_call(
@@ -501,6 +563,11 @@ class EndRequest(BaseModel):
 class PhoneRequest(BaseModel):
     provider: TelephonyProviderName
     destination: str = Field(min_length=7, max_length=16, pattern=r"^\+?[0-9]{7,15}$")
+    lead: LeadInfo | None = None
+
+
+class StartCallRequest(BaseModel):
+    lead: LeadInfo | None = None
 
 
 class OfferRequest(BaseModel):

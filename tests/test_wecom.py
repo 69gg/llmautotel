@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from test_wecom_queue import Gateway
 
 from llmautotel.config import RuntimeConfig
 from llmautotel.dialogue import DialogueManager
@@ -63,9 +64,11 @@ def test_prompts_generalized_for_wecom_and_compliance_redlines() -> None:
     assert "AI 身份诚实原则" in phone_prompt
     assert "电话交流规则" in phone_prompt
 
-    assert "企业微信" in wecom_prompt
-    assert "三条一票否决合规红线" in wecom_prompt
-    assert "AI 身份诚实原则" in wecom_prompt
+    assert "企微上的 AI 购车顾问" in wecom_prompt
+    assert "如实回答是门店的 AI 顾问，不冒充真人" in wecom_prompt
+    assert "停止营销，不挽留" in wecom_prompt
+    assert "不虚构限时、即将售罄或贷款保证" in wecom_prompt
+    assert "线上只报官方指导价" in wecom_prompt
     assert "优先邀约周末到晨宝金港店试驾" in wecom_prompt
     assert "电话交流规则" not in wecom_prompt
     assert "结束通话" not in wecom_prompt
@@ -90,7 +93,8 @@ def test_sop_compile_supports_both_phone_and_wecom() -> None:
 def test_dialogue_manager_skips_wechat_invite_on_wecom() -> None:
     manager = DialogueManager(_bmw_settings(), channel="wecom")
     assert manager.profile.confirmed_value("wechat_intent") == "accepted"
-    assert "企业微信文字聊天" in manager.guidance()
+    assert "主动邀约试驾" in manager.guidance()
+    assert "加微信" not in manager.guidance()
     assert "微信邀请已经提出过" not in manager.guidance()
 
 
@@ -106,7 +110,9 @@ def test_deepseek_kwargs_never_pass_max_tokens_and_sanitize_reply() -> None:
     assert "max_tokens" not in kwargs
     assert "max_completion_tokens" not in kwargs
 
-    cleaned = sanitize_wecom_reply("<think>思考过程</think>\n## 宝马3系\n**有现车**，欢迎到店试驾。")
+    cleaned = sanitize_wecom_reply(
+        "<think>思考过程</think>\n## 宝马3系\n**有现车**，欢迎到店试驾。"
+    )
     assert cleaned == "宝马3系\n有现车，欢迎到店试驾。"
 
 
@@ -224,23 +230,17 @@ class _FakeOpenAIClient:
         self.chat = _FakeChatAPI(reply)
 
 
-class _FakeGateway:
-    def __init__(self) -> None:
-        self.sent: list[dict[str, Any]] = []
-
-    async def send_message(self, **kwargs: Any) -> dict[str, Any]:
-        self.sent.append(kwargs)
-        return {"state": "submitted"}
-
-    async def close(self) -> None:
-        return None
+class _FakeGateway(Gateway):
+    async def direct_target(self, cid: str, sender: str) -> tuple[str, str]:
+        assert (cid, sender) == ("S:u-test", "u-test")
+        return "测试客户", "test-target"
 
 
 @pytest.mark.asyncio
 async def test_wecom_service_whitelist_reply_and_persistence(tmp_path: Path) -> None:
     store = Store(tmp_path)
     await store.save_settings(_bmw_settings())
-    fake_llm = _FakeOpenAIClient("有的，晨宝金港店目前宝马3系矿石白和碳黑有现车，您打算全款还是贷款呢？")
+    fake_llm = _FakeOpenAIClient("宝马3系有现车，您打算全款还是贷款呢？")
     fake_gateway = _FakeGateway()
     service = WeComService(store, llm_client=fake_llm)  # type: ignore[arg-type]
 
@@ -252,7 +252,12 @@ async def test_wecom_service_whitelist_reply_and_persistence(tmp_path: Path) -> 
             "event_id": 100,
             "change": "insert",
             "native_delta": True,
-            "message": {"source": "native", "scope": "路人甲", "text": "你好", "user_id": "u-other"},
+            "message": {
+                "source": "native",
+                "scope": "路人甲",
+                "text": "你好",
+                "user_id": "u-other",
+            },
         },
     }
     assert await service.handle_envelope(non_wl, gateway=fake_gateway) == "not_in_whitelist"  # type: ignore[arg-type]

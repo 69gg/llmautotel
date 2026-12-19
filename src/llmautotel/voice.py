@@ -46,6 +46,7 @@ from pipecat.workers.runner import WorkerRunner
 from llmautotel.ambient import AmbientNoiseProcessor, attach_continuous_ambience
 from llmautotel.conversation import InterruptedResponseContext
 from llmautotel.dialogue import DialogueGuidance, DialogueManager
+from llmautotel.gender import GenderResult, GenderTap, gender_note
 from llmautotel.hangup import HangupController
 from llmautotel.latency import turn_latency
 from llmautotel.models import AppSettings, TokenUsage, TurnLatency
@@ -70,6 +71,7 @@ class VoiceCallbacks:
     on_error: Callable[[str], Awaitable[None]]
     on_latency: Callable[[TurnLatency], Awaitable[None]] | None = None
     on_usage: Callable[[TokenUsage], Awaitable[None]] | None = None
+    on_gender: Callable[[str, float], Awaitable[None]] | None = None
 
 
 class _UsageCapture(FrameProcessor):
@@ -172,6 +174,8 @@ class VoiceSession:
         self._opened = False
         self._user_spoken = False
         self._error_reported = False
+        self._customer_gender = ""
+        self._gender = GenderTap(self._settings.voice, self._handle_gender)
 
     async def _state_changed(self, state: str) -> None:
         if self._state == state or self._reason is not None:
@@ -229,6 +233,29 @@ class VoiceSession:
             await self._worker.queue_frame(TTSSpeakFrame(text=opening, append_to_context=True))
         else:
             await self._worker.queue_frame(LLMRunFrame())
+
+    async def _handle_gender(self, result: GenderResult) -> None:
+        """首次性别识别完成：上报结果，并把性别作为系统信息发给下一轮模型请求。"""
+        if self._customer_gender:
+            return
+        self._customer_gender = result.gender
+        if self._callbacks.on_gender is not None:
+            await self._callbacks.on_gender(result.gender, result.confidence)
+        note = gender_note(result.gender)
+        if not note or self._conversation is None:
+            return
+        try:
+            messages = list(self._conversation.context.get_messages())
+            insertion = len(messages)
+            for index in range(len(messages) - 1, -1, -1):
+                message = messages[index]
+                if isinstance(message, dict) and message.get("role") == "user":
+                    insertion = index
+                    break
+            messages.insert(insertion, {"role": "system", "content": note})
+            self._conversation.context.set_messages(messages)
+        except Exception:
+            pass
 
     async def _hang_up_after_goodbye(self) -> None:
         if self._reason is not None or self._worker is None:
@@ -339,6 +366,7 @@ class VoiceSession:
             )
             pipeline_stages = [
                 transport.input(),
+                self._gender,
                 self._services.stt,
                 user,
             ]

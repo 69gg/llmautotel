@@ -10,15 +10,15 @@ DEFAULT_GOAL = "按搭建工作台的流程完成外呼，了解购车需求并�
 
 
 def apply_publish(current: AppSettings, body: SopPublish) -> AppSettings:
-    instructions, opening = compile_sop(body.sop)
+    instructions, _ = compile_sop(body.sop)
     settings = current.model_copy(deep=True)
     settings.sop = body.sop
     settings.knowledge = touch(body.knowledge)
     settings.conversation = settings.conversation.model_copy(update={"mode": "sales"})
     sales = settings.sales.model_copy(deep=True)
     sales.instructions = instructions
-    if opening:
-        sales.opening = opening
+    # 固定开场白已取消：开场白在拨号前按客户线索生成，不再随 SOP 发布写入。
+    sales.opening = ""
     if body.goal.strip():
         sales.goal = body.goal.strip()
     elif not sales.goal.strip():

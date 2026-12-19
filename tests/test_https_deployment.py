@@ -119,7 +119,12 @@ class HTTPSDeploymentTests(unittest.TestCase):
             worker_user
             + f"pid {root / 'nginx.pid'};\nerror_log {root / 'error.log'};\n"
             + "events { worker_connections 64; }\n"
-            + f"http {{ access_log off; include {site}; }}\n"
+            + "http { access_log off;\n"
+            + "".join(
+                f"{module}_temp_path {root / module};\n"
+                for module in ("client_body", "proxy", "fastcgi", "scgi", "uwsgi")
+            )
+            + f"include {site}; }}\n"
         )
         subprocess.run(
             [executable, "-t", "-c", str(main), "-p", str(root)], check=True, capture_output=True

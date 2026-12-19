@@ -8,6 +8,14 @@
 
 这些规则不构成真实业务事实：没有记录不能声称用户曾留资，未配置有效期不能声称活动即将结束，没有工具不能承诺加微信或发资料。参考录音用于了解交谈节奏，不进行音色克隆。
 
+## 语音分类与称呼
+
+`voice.gender_detection_enabled` 默认开启。输入端采集 16 kHz 单声道 PCM，默认采样 2 秒，提交到 `voice.gender_service_url` 下的 `/classify`，默认地址为 `http://127.0.0.1:8766`。采样时长由 `gender_sample_seconds` 控制。置信度达到 `gender_min_confidence`（默认 0.6）后，服务记录 `customer_gender`。分类失败时继续通话。客户指定称呼时以客户意愿为准。
+
+本机管线把结果写入上下文。云实时适配器尝试更新会话。Seed-Realtime 等待空闲后重建连接，携带最近 12 条记录和销售进度，切换期间暂存音频。
+
+[独立服务](../deploy/voice-gender/server.py)需在独立 Python 环境安装 NumPy、PyTorch、匹配版本的 torchaudio、huggingface_hub 和 safetensors。运行 `python deploy/voice-gender/server.py`，通过 `GET /health` 查看加载状态。可用 `VOICE_GENDER_HOST`、`VOICE_GENDER_PORT` 和 `VOICE_GENDER_MODEL` 配置地址与模型。默认加载 `JaesungHuh/voice-gender-classifier`，模型代码附带 [MIT 许可](../deploy/voice-gender/LICENSE)，权重单独加载。
+
 ## 低延迟断句与逐轮统计
 
 `voice.response_chunking=first_clause`（新默认）通过官方 `LLMTextProcessor` 和一个 `SimpleTextAggregator` 薄子类预聚合：首段达到 `first_clause_min_chars`（默认 8）且出现中文逗号或分号时即可开始合成，中文完整句末立即释放，不等下一词。后续按整句合成，避免每几个字请求一次 TTS。不会按任意字数切开价格、型号或英文单词；英文逗号和小数点保留原分句器行为。`sentence` 完整保留旧版整句路径。固定开场和工具告别仍按原文输出，打断清空缓冲，下一轮重新启用首段断句；生成稿捕捉位于预聚合之前，仍保留完整未播放背景。
@@ -24,7 +32,7 @@ DeepSeek TTS 在 `streaming_input=true` 时直接接收原始 LLM token，跳过
 
 `conversation.mode` 支持 `consultation`（默认）和 `sales`。咨询资料独立保存在 `consultation.product_info`，回复要求在 `consultation.instructions`，可选固定欢迎语在 `consultation.opening`；销售仍使用原来的 `sales.goal/product_info/instructions/opening`，切换模式不删除任何一组配置。每通读取开始时快照，配置更新只影响下一通。
 
-咨询模式接通后先说一句简短欢迎语，用户已经发言则直接答疑，不插入欢迎语。回复围绕用户当前的功能、使用步骤、价格或服务问题；只在缺少必要信息时澄清当前问题。资料不足时明确说无法确认，不编造事实，不主动推销、不每轮询问购买意向，也不挽留购买拒绝。销售模式默认口语自然推进，可选直接推销旧版，保留每通一次挽留。两种模式共用打断背景、最新问题投影和音频清理机制。
+浏览器试呼和主动外呼使用本通生成的开场白，覆盖配置中的固定文本。咨询来电接通后先说一句简短欢迎语，用户已经发言则直接答疑，不插入欢迎语。回复围绕用户当前的功能、使用步骤、价格或服务问题；只在缺少必要信息时澄清当前问题。资料不足时明确说无法确认，不编造事实，不主动推销、不每轮询问购买意向，也不挽留购买拒绝。销售模式默认口语自然推进，可选直接推销旧版，保留每通一次挽留。两种模式共用打断背景、最新问题投影和音频清理机制。
 
 咨询模式只向模型提供 `hang_up`，`intent` 仅允许 `direct_exit`：用户明确要求结束，或明确表示咨询已结束、无需继续帮助时，用最新用户原文确认后告别。拒绝购买、嫌贵、犹豫或暂时不需要某项功能不等于结束；不询问是否挂断。服务端拒绝咨询模式下的挽留或 `purchase_refusal` 调用。告别包含祝福，沿同一播放队列完整输出后结束；新的插话仍可撤销候选并依据新问题答疑。
 

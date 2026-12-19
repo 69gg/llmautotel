@@ -299,10 +299,10 @@ async def test_real_webrtc_rtvi_opening_audio_hangup_and_immediate_restart(
                     peer.ready(f"ready-{index}-2")
                     transcript = await wait_transcript(peer)
                     await asyncio.wait_for(peer.audio_received.wait(), timeout=5)
-                    expected = opening or "您好，我是 AI 助手。"
+                    expected = "您好，我是我们店的销售顾问，想问问您近期还有购车计划吗？"
                     assert transcript["text"] == expected and transcript["role"] == "assistant"
                     assert bundles[index].tts.requests == [expected]
-                    assert len(bundles[index].llm.inputs) == (0 if opening else 1)
+                    assert len(bundles[index].llm.inputs) == 0
                     assert peer.decoded_sample_rates and set(peer.decoded_sample_rates) == {48000}
                     record = (await client.get(f"/api/calls/{call_id}")).json()
                     assert record["transcript"][0]["text"] == expected
@@ -398,7 +398,9 @@ async def test_two_real_clients_compete_for_one_signaling_connection(
                 peers[winner].ready("race-ready")
                 await wait_transcript(peers[winner])
                 assert len(bundles) == 1
-                assert bundles[0].tts.requests == ["您好。"]
+                assert bundles[0].tts.requests == [
+                    "您好，我是我们店的销售顾问，想问问您近期还有购车计划吗？"
+                ]
                 await client.post(f"/api/calls/{call_id}/end")
                 assert bundles[0].closed
                 assert (await client.get("/api/calls/active")).json() is None

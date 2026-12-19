@@ -72,7 +72,7 @@ async def test_upgrade_keeps_sales_and_uses_product_copy_for_consultation(tmp_pa
     assert saved.conversation == upgraded.conversation
 
 
-async def test_inbound_competes_with_browser_and_retries_are_idempotent(tmp_path: Path) -> None:
+async def test_inbound_coexists_with_browser_and_retries_are_idempotent(tmp_path: Path) -> None:
     store = Store(tmp_path)
     await store.save_settings(incoming_settings())
     runtimes: list[IncomingRuntime] = []
@@ -91,11 +91,8 @@ async def test_inbound_competes_with_browser_and_retries_are_idempotent(tmp_path
     results = await asyncio.gather(
         manager.accept_incoming(incoming), manager.start(), return_exceptions=True
     )
-    assert sum(isinstance(result, (CallRecord, dict)) for result in results) == 1
-    assert (
-        sum(isinstance(result, HTTPException) and result.status_code == 409 for result in results)
-        == 1
-    )
+    # 浏览器通话与电话线路独立占槽，可同时建立。
+    assert sum(isinstance(result, (CallRecord, dict)) for result in results) == 2
     await manager.close()
     incoming = IncomingCall("asterisk", "remote-after", "13800000000", "01012345678")
     record = await manager.accept_incoming(incoming)

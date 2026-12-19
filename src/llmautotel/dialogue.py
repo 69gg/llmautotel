@@ -8,11 +8,11 @@
 from __future__ import annotations
 
 import re
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pipecat.adapters.schemas.function_schema import FunctionSchema
-from pipecat.frames.frames import FunctionCallResultProperties, Frame, LLMContextFrame
+from pipecat.frames.frames import Frame, FunctionCallResultProperties, LLMContextFrame
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.llm_service import FunctionCallParams
@@ -30,7 +30,36 @@ from llmautotel.profile import (
 GUIDANCE_MARK = "【对话管理提示（内部规则，禁止朗读）】"
 
 
-class CallStage(str, Enum):
+def wecom_sales_profile_text(text: str) -> str:
+    """Disambiguate profile signals without changing what the customer said."""
+    # The generic phone extractor treats any amount in 万 as a budget.
+    # Exclude distance and externally quoted figures, scoped to their clause.
+    text = re.sub(
+        r"[\d.零〇一二两三四五六七八九十百几]+\s*[万wW]\s*(?=公里|千米|km)",
+        "里程",
+        text,
+        flags=re.I,
+    )
+    text = re.sub(
+        r"(?:别家|别的店|其他店|隔壁|人家|另一家|优惠|便宜|指导价|报价|降价|补贴|首付|月供)"
+        r"(?:(?!预算|控制在|打算花)[^，,。！？!?\n]){0,14}?"
+        r"[\d.零〇一二两三四五六七八九十百几]+\s*[万wW]",
+        lambda m: re.sub(r"[万wW]$", "（非预算）", m[0]),
+        text,
+    )
+    # The extractor treats any occurrence of 真人 as a request for a human.
+    # Preserve separate requests and complaints, including in a merged turn.
+    text = re.sub(
+        r"(?:[你您](?:到底|真|究竟)?是(?:不是)?(?:个)?|机器人还是|AI还是)真人(?:客服|销售)?"
+        r"|(?:^|[，。？！、\s])真人(?:吗|么|嘛|吧|还是机器人|还是AI|[?？])",
+        "身份询问",
+        text,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"(?:找|转|换|叫|来)(?:一?个|一?位)人工(?!智能)", "找人工", text)
+
+
+class CallStage(StrEnum):
     CALLING = "calling"
     OPENING = "opening"
     INTENT_DETECTION = "intent_detection"
@@ -120,6 +149,8 @@ class DialogueManager:
             self._observe_assistant(text)
 
     def _observe_user(self, text: str) -> None:
+        if self._channel == "wecom" and self._settings.conversation.mode == "sales":
+            text = wecom_sales_profile_text(text)
         update = extract_profile(
             [{"role": "user", "text": text}], models=self._models, call_status="connected"
         )
@@ -184,11 +215,48 @@ class DialogueManager:
 
     # ---- 内部提示 ----
 
+    def _wecom_sales_guidance(self) -> str:
+        """Use known context without turning unfilled CRM fields into questions."""
+        lines = [GUIDANCE_MARK]
+        if self.do_not_call:
+            return "\n".join(lines + ["客户要求停止联系。只简短道歉并结束，不再追问或营销。"])
+        if self.human_requested:
+            return "\n".join(
+                lines
+                + [
+                    "客户要求人工或有投诉。只处理当前诉求，不推销、不问购车信息。"
+                    "要求转人工就用一两句话说明此处不能直接转接，能确认门店电话时可提供。"
+                    "不承诺回电，不反问，不介绍自己的功能或邀约到店。"
+                ]
+            )
+        if self.profile.confirmed_value("purchase_plan") == "already_bought":
+            return "\n".join(lines + ["客户已购车，直接回应当下的问题，不再推进买车。"])
+        known = []
+        for field in ("intended_model", "budget", "trade_in", "payment_method", "customer_region"):
+            value = self.profile.confirmed_value(field)
+            if value:
+                known.append(f"{ELEMENT_LABELS[field]}={value}")
+        if known:
+            lines.append(
+                "参考已有信息，若有变化以客户最新说法为准。不要复述或重复问。" + "、".join(known)
+            )
+        lines.append(
+            "先答客户真正想知道的。新线索值得深聊时，顺着它问一个容易回答的问题。"
+            "主动了解预算、购车或用车时间、实际用途，信息够了就给建议，结合客户在意的细节主动邀约试驾。"
+            "比价时弄清报价条件，别把其他店的报价当成他的预算。尊重节奏，维护长期关系。"
+            "一句玩笑、谢谢或告别就自然接话，不拉回销售。"
+        )
+        return "\n".join(lines)
+
     def guidance(self) -> str:
         """生成下一轮的系统提示；只含内部状态与下一步建议。"""
+        if self._channel == "wecom" and self._settings.conversation.mode == "sales":
+            return self._wecom_sales_guidance()
         lines = [GUIDANCE_MARK]
         if self._channel == "wecom":
-            lines.append("当前沟通渠道：企业微信文字聊天（客户已在企微内，禁止再邀约「加微信」，重点答疑与邀约到店/转顾问）")
+            lines.append(
+                "当前沟通渠道：企业微信文字聊天（客户已在企微内，禁止再邀约「加微信」，重点答疑与邀约到店/转顾问）"
+            )
         lines.append(f"当前阶段：{STAGE_LABELS[self.stage]}")
         confirmed = []
         for name, label in ELEMENT_LABELS.items():
@@ -196,9 +264,7 @@ class DialogueManager:
             if value:
                 confirmed.append(f"{label}={value}")
         lines.append("已确认：" + ("、".join(confirmed) if confirmed else "暂无"))
-        missing = [
-            label for name, label in ELEMENT_LABELS.items() if name not in self.answered
-        ]
+        missing = [label for name, label in ELEMENT_LABELS.items() if name not in self.answered]
         if missing:
             lines.append("尚未获取：" + "、".join(missing))
         next_element = self._next_element()
@@ -207,7 +273,9 @@ class DialogueManager:
                 f"下一步建议：先回答客户当前问题，再围绕“{ELEMENT_LABELS[next_element]}”"
                 "自然提一个问题；一次只问一个。"
             )
-        asked_missing = [ELEMENT_LABELS[n] for n in _NEXT_ORDER if n in self.asked and n not in self.answered]
+        asked_missing = [
+            ELEMENT_LABELS[n] for n in _NEXT_ORDER if n in self.asked and n not in self.answered
+        ]
         if asked_missing:
             lines.append(
                 "已经问过但客户没有确认（不要机械重复，可换种问法或暂时跳过）："
@@ -261,9 +329,15 @@ class DialogueManager:
                     "field": {
                         "type": "string",
                         "enum": [
-                            "purchase_plan", "budget", "intended_model", "intended_trim",
-                            "trade_in", "trade_in_model", "payment_method",
-                            "customer_region", "wechat_intent",
+                            "purchase_plan",
+                            "budget",
+                            "intended_model",
+                            "intended_trim",
+                            "trade_in",
+                            "trade_in_model",
+                            "payment_method",
+                            "customer_region",
+                            "wechat_intent",
                         ],
                         "description": (
                             "purchase_plan=yes|no|unsure|already_bought；"
@@ -311,9 +385,17 @@ class DialogueManager:
         field = params.arguments.get("field")
         value = params.arguments.get("value")
         confirmed = params.arguments.get("confirmed") is True
-        if field not in PROFILE_FIELD_NAMES or not isinstance(value, str) or not value.strip() or not confirmed:
+        if (
+            field not in PROFILE_FIELD_NAMES
+            or not isinstance(value, str)
+            or not value.strip()
+            or not confirmed
+        ):
             await params.result_callback(
-                {"accepted": False, "message": "字段、取值或确认状态无效；只记录客户明确确认的信息。"},
+                {
+                    "accepted": False,
+                    "message": "字段、取值或确认状态无效；只记录客户明确确认的信息。",
+                },
                 properties=FunctionCallResultProperties(run_llm=False),
             )
             return
@@ -336,7 +418,9 @@ class DialogueManager:
         reason = params.arguments.get("reason")
         self.human_requested = True
         self.profile.needs_human = True
-        self.notes.append("客户要求人工" + (f"：{reason}" if isinstance(reason, str) and reason.strip() else ""))
+        self.notes.append(
+            "客户要求人工" + (f"：{reason}" if isinstance(reason, str) and reason.strip() else "")
+        )
         self._refresh_stage()
         refresh_profile(self.profile)
         await params.result_callback(
