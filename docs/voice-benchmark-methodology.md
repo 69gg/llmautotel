@@ -2,6 +2,21 @@
 
 数据见 [语音延迟实测索引](latency-results.md) 和 [延迟与价格对照](../output/voice-model-latency-and-pricing.md)。
 
+## 分站部署的多轮场景对照
+
+使用 [合成脚本](../experiments/sales_rag/synthesize.py) 和 [回放脚本](../experiments/sales_rag/replay.py) 对照 Seed-Realtime 与启智 GPU 直连页。准备独立目录 `$RUN`，把题库存为 `$RUN/cases.json`。顶层 `cases` 数组中的每项都要有唯一的 `id` 和按顺序排列的 `customer_lines` 字符串数组。`standard` 只供事后评审，两条链路都看不到题库或评分标准。
+
+```sh
+uv run python -m experiments.sales_rag.synthesize "$RUN/cases.json" "$RUN/pcm" --data "$TTS_DATA"
+uv run python -m experiments.sales_rag.replay "$RUN" --data "$SITE_DATA" --day "$DAY"
+```
+
+第一步用已配置客户音色的工作区合成录音，重复台词共用同一份 16 kHz 单声道 PCM16LE。第二步在业务服务环境中运行，读取配置库、启智连接文件和 Seed 环境变量。`DAY` 为知识库生效日期，格式为 YYYY-MM-DD。两步可以在不同机器运行，只需传递题库和录音。两步均调用真实模型，回放时会占用启智单通会话。可用 `--limit 1` 先跑首题，再去掉限制接续。可用 `--target seed` 或 `--target gpu` 指定一侧。
+
+每题独立开场，题内保持上下文。两边复用同一业务指令、空线索、固定开场和客户录音，关掉底噪和语音性别检测。启智通过一次性票据接入 `/ui/voice`，默认停口阈值 500 ms，Seed 由云端判停。输入按每帧 20 ms 实时发送，接收端在内存中确认播放。首音时间从发送最后一帧客户语音到收到首个 RMS 达 100 的回复包，不含声卡播放。测试不拨号、不写正式通话表，也不修改线上参数。
+
+`manifest.json` 记录业务指令、音频和题库摘要，接续时校验。两份结果 `seed.jsonl` 和 `gpu.jsonl` 逐题记录转写、模型回复及音频计数。异常时整题最多尝试三次，异常尝试另存 `attempts.jsonl`。接续会跳过已写入结果文件的编号。请将工作目录放在 Git 忽略的 `data/` 下，保留访问限制。按题库标准逐题核对回复，另查漏轮、转写偏差和无音频情况。涉及标记禁呼、真实转接、设备打断等操作时须单独核验执行结果。
+
 ## OpenI 与 Seed-Realtime 同音频对照
 
 本节只适用于仍提供 `/v1/realtime` 的单站转发部署。启智分站已关闭旧转发入口，原回放结果不能代表直连页面的延迟。

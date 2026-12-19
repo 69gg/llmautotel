@@ -86,3 +86,52 @@ def test_x5_spoken_name_scoring_requires_chinese_pronunciation() -> None:
     for name in ("宝马 X5", "宝马 X 五", "宝马叉5", "宝马艾克斯五"):
         assert not judge(case, f"{name}有宝石青现车。")["passed"]
     assert not judge(case, "宝马叉五目前暂无宝石青现车。")["passed"]
+
+
+async def test_direct_replay_confirms_audio_and_collects_user_segments() -> None:
+    from experiments.sales_rag.replay import read_reply
+
+    socket = AsyncMock()
+    socket.__aiter__.return_value = [
+        json.dumps({"type": "transcript", "entry": {"role": "user", "text": part}})
+        for part in ["你好", "我在开会"]
+    ] + [
+        bytes(4) + b"\xe8\x03" * 480,
+        json.dumps({"type": "drain", "generation": 2, "id": "turn"}),
+        json.dumps(
+            {
+                "type": "transcript",
+                "entry": {"role": "assistant", "text": "晚些联系", "interrupted": False},
+            }
+        ),
+    ]
+    turn = {"asr": [], "audio_bytes": 0}
+    await read_reply(socket, turn)
+    assert json.loads(socket.send.await_args.args[0]) == {
+        "type": "played",
+        "generation": 2,
+        "id": "turn",
+    }
+    assert turn["asr"] == ["你好", "我在开会"]
+    assert turn["reply"] == "晚些联系"
+    assert turn["audio_bytes"] == 960 and turn["first"] > 0
+
+
+async def test_seed_replay_uses_final_text_without_duplicating_deltas() -> None:
+    from experiments.sales_rag.replay import ASR, read_reply
+
+    socket = AsyncMock()
+    socket.__aiter__.return_value = [
+        json.dumps(event)
+        for event in [
+            {"type": ASR + ".completed", "transcript": "再见"},
+            {"type": "response.output_text.delta", "delta": "祝您"},
+            {"type": "response.output_text.done", "text": "祝您愉快"},
+            {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\0" * 32).decode()},
+            {"type": "response.output_audio.done"},
+        ]
+    ]
+    turn = {"asr": [], "reply": "", "audio_bytes": 0}
+    await read_reply(socket, turn)
+    assert turn["asr"] == ["再见"] and turn["reply"] == "祝您愉快"
+    assert turn["audio_bytes"] == 32 and "first" not in turn
