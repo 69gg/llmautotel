@@ -25,9 +25,9 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 if __package__:
-    from .qwen_inference import SystemPrefix
+    from .qwen_inference import SystemPrefix, capture_decoder
 else:
-    from qwen_inference import SystemPrefix
+    from qwen_inference import SystemPrefix, capture_decoder
 
 
 class ToolDecoder:
@@ -209,6 +209,7 @@ class ModelAPI:
         self.locks = {stage: threading.Lock() for stage in ("asr", "llm", "tts")}
         self.first_audio = FirstAudioPriority(config.get("service_tts_first_audio_priority", False))
         self.prefix = SystemPrefix(config.get("service_llm_prefix_min_tokens", 0))
+        self.decoder = capture_decoder(models, config)
 
     def transcribe(self, pcm: bytes, cancelled: threading.Event) -> Iterator[str]:
         with acquired(self.locks["asr"], cancelled):
@@ -297,12 +298,21 @@ class ModelAPI:
                 try:
                     with self.models.torch.inference_mode():
                         past = self.prefix.prepare(self.models.llm, inputs["input_ids"], prefix)
+                        limit = self.config["service_max_output_tokens"]
+                        if self.decoder is not None:
+                            streamer.put(inputs["input_ids"].cpu())
+                            for token in self.decoder.tokens(
+                                inputs["input_ids"], past, limit, lambda: priority.wait(stopped)
+                            ):
+                                streamer.put(token)
+                            streamer.end()
+                            return
                         self.models.llm.generate(
                             **inputs,
                             past_key_values=past,
                             streamer=streamer,
                             do_sample=False,
-                            max_new_tokens=self.config["service_max_output_tokens"],
+                            max_new_tokens=limit,
                             stopping_criteria=StoppingCriteriaList([Stop()]),
                         )
                 except Exception as exc:
@@ -426,6 +436,7 @@ def create_app(config: dict[str, Any], backend: Any) -> FastAPI:
         }
         if isinstance(backend, ModelAPI):
             catalog["inference"] = {
+                "cuda_graph": backend.decoder is not None,
                 "prefix_tokens": len(backend.prefix.ids),
                 "prefix_hits": backend.prefix.hits,
                 "prefix_builds": backend.prefix.builds,

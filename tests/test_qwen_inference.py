@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 from typing import Any
 
-from experiments.openi_latency.qwen_inference import SystemPrefix
+from experiments.openi_latency.qwen_inference import GreedyGraph, SystemPrefix, capture_decoder
 
 
 def test_prefix_reuses_only_identical_system_tokens_and_isolates_state() -> None:
@@ -35,3 +35,31 @@ def test_prefix_reuses_only_identical_system_tokens_and_isolates_state() -> None
         "state": ids[:64]
     }
     assert (cache.hits, cache.builds) == (1, 2)
+
+
+def test_decoder_obeys_eos_limit_and_interruption() -> None:
+    class Decoder(GreedyGraph):
+        def __init__(self) -> None:
+            self.graph = SimpleNamespace(replay=self.step)
+            self.eos = {3}
+            self.value = 0
+
+        def prefill(self, ids: Any, past: Any) -> None:
+            self.value = 0
+            self.step()
+
+        def step(self) -> None:
+            self.value += 1
+            value = self.value
+            self.token = [SimpleNamespace(cpu=lambda: SimpleNamespace(item=lambda: value))]
+
+    decoder = Decoder()
+    assert [i.item() for i in decoder.tokens(None, None, 10, lambda: False)] == [1, 2, 3]
+    assert [i.item() for i in decoder.tokens(None, None, 2, lambda: False)] == [1, 2]
+    stream = decoder.tokens(None, None, 10, lambda: stop)
+    stop = False
+    assert next(stream).item() == 1
+    stop = True
+    assert list(stream) == [] and decoder.value == 1
+    assert capture_decoder(None, {}) is None
+    assert capture_decoder(None, {"service_llm_cuda_graph": True}) is None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import logging
+from collections.abc import Callable, Iterator
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -53,3 +54,99 @@ class SystemPrefix:
             logger.exception("禁用系统前缀缓存，恢复完整输入")
             self.minimum, self.ids, self.cache = 0, [], None
             return None
+
+
+class GreedyGraph:
+    """动态预填充后，单 token 解码复用一张 CUDA Graph。仅用于无填充的单条请求。"""
+
+    def __init__(self, model: Any, capacity: int) -> None:
+        import torch
+        from transformers import StaticCache
+
+        self.model = model
+        self.cache = StaticCache(config=model.config, max_cache_len=capacity)
+        self.token = torch.zeros((1, 1), dtype=torch.long, device=model.device)
+        self.position = torch.zeros_like(self.token)
+        self.slots = torch.arange(capacity, device=model.device).view(1, 1, 1, -1)
+        eos = model.generation_config.eos_token_id
+        self.eos = set(eos if isinstance(eos, list) else [eos])
+        self.graph: Any = None
+
+    def prefill(self, ids: Any, past: Any) -> None:
+        length = past.get_seq_length() if past is not None else 0
+        output = self.model(
+            input_ids=ids[:, length:], past_key_values=past, use_cache=True, logits_to_keep=1
+        )
+        # 图内引用的缓冲区地址必须固定，每轮先清空，再写入该请求的三类状态。
+        self.cache.reset()
+        for index, layer in enumerate(output.past_key_values.layers):
+            if self.model.config.layer_types[index] == "linear_attention":
+                self.cache.update_conv_state(layer.conv_states[0], index)
+                self.cache.update_recurrent_state(layer.recurrent_states[0], index)
+            else:
+                self.cache.update(layer.keys, layer.values, index)
+        self.position.fill_(ids.shape[1])
+        self.token.copy_(output.logits[:, -1].argmax(-1, keepdim=True))
+
+    def step(self) -> None:
+        # 无填充单流。显式掩码避免读取预留槽或在捕获期间向 CPU 查询长度。
+        mask = {"full_attention": self.slots <= self.position, "linear_attention": None}
+        output = self.model(
+            input_ids=self.token,
+            position_ids=self.position,
+            past_key_values=self.cache,
+            attention_mask=mask,
+            use_cache=True,
+            logits_to_keep=1,
+        )
+        self.token.copy_(output.logits[:, -1].argmax(-1, keepdim=True))
+        self.position.add_(1)
+
+    def capture(self, ids: Any, expected: Any) -> None:
+        import torch
+
+        stream = torch.cuda.Stream()
+        stream.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(stream):
+            self.prefill(ids, None)
+            for _ in range(3):
+                self.step()
+        torch.cuda.current_stream().wait_stream(stream)
+        self.graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(self.graph, stream=stream):
+            self.step()
+        # 复用服务已有的预热结果校验重放，输出不一致时保留原始 generate。
+        reference = expected[0, :3].tolist()
+        generated = [item.item() for item in self.tokens(ids, None, len(reference), lambda: False)]
+        if len(reference) < 2 or generated != reference:
+            raise ValueError("graph_warmup_mismatch")
+
+    def tokens(self, ids: Any, past: Any, limit: int, stopped: Callable[[], bool]) -> Iterator[Any]:
+        if stopped():
+            return
+        self.prefill(ids, past)
+        for index in range(limit):
+            if stopped():
+                return
+            if index:
+                self.graph.replay()
+            token = self.token[0].cpu()
+            yield token
+            if token.item() in self.eos:
+                return
+
+
+def capture_decoder(models: Any, config: dict[str, Any]) -> GreedyGraph | None:
+    if not config.get("service_llm_cuda_graph", False):
+        return None
+    try:
+        if models.llm.config.model_type != "qwen3_5_text":
+            return None
+        with models.torch.inference_mode():
+            capacity = config["service_max_input_tokens"] + config["service_max_output_tokens"]
+            decoder = GreedyGraph(models.llm, capacity)
+            decoder.capture(*models.llm_warmup)
+            return decoder
+    except Exception:
+        logger.exception("CUDA Graph 自检失败，保留 Transformers 逐步解码")
+        return None

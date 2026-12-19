@@ -190,11 +190,14 @@ class HybridModels(Models):
             enable_thinking=False,
         )
         with torch.inference_mode():
-            self.llm.generate(
-                **self.tokenizer([warmup], return_tensors="pt").to("cuda:0"),
+            inputs = self.tokenizer([warmup], return_tensors="pt").to("cuda:0")
+            result = self.llm.generate(
+                **inputs,
                 do_sample=False,
                 max_new_tokens=config["llm_warmup_tokens"],
             )
+            ids = inputs["input_ids"]
+            self.llm_warmup = ids, result[:, ids.shape[1] :]
         self.manifest = {
             "gpu": torch.cuda.get_device_name(0),
             "backend": "hybrid_qwen3_graph",

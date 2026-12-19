@@ -12,6 +12,8 @@
 
 部署时将 `qwen_inference.py` 和 `hybrid_api.py` 一起同步。私有 `settings.run.json` 中的 `service_llm_prefix_min_tokens` 设为 512 时，GPU 在内存中保留一份系统指令快照，设为 0 或省略即可关闭。完整模板仍受输入长度限制。启智实时通话只复用业务端下发的原始指令，逐 token 校验后复制各层状态，单独计算动态提示和对话历史。工具请求跳过复用。鉴权访问 `GET /v1/models` 的 `inference` 可查看缓存长度、命中和构建次数。
 
+同一配置中的 `service_llm_cuda_graph` 设为 `true`，启动时会在 GPU 上捕获 Qwen3.5 的单 token 贪心解码，预填充仍使用动态长度。服务先比较预热文本的原始输出和图重放结果，失败时继续使用原有生成路径。通过上述鉴权接口的 `inference.cuda_graph` 确认实际状态。设为 `false` 或省略此项，再重启即可单独关闭。更换 Transformers 版本时需复核混合注意力缓存和掩码。
+
 ## 双链路配置
 
 以下配置文件格式两种部署均可用。第 3 步的单站试呼方式仅适用于原转发模式。分站模式请从 Seed 主站的“启智 GPU 直连”进入。
