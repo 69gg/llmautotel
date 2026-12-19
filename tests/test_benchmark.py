@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import hashlib
+import json
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
@@ -20,12 +22,15 @@ import llmautotel.voice as voice_module
 from llmautotel.benchmark import (
     BenchmarkFailure,
     SampleDriver,
+    SampleResult,
+    benchmark,
     measure_sample,
     pcm_rms,
     read_settings,
     synthesize_question,
     trim_trailing_silence,
 )
+from llmautotel.lead import LeadInfo, fallback_opening
 from llmautotel.models import AppSettings
 from llmautotel.providers import CompatibleSTTService
 from llmautotel.store import Store
@@ -84,6 +89,100 @@ async def test_configuration_and_history_are_read_without_mutation(tmp_path: Pat
     assert await store.list_calls() == []
 
 
+@pytest.mark.parametrize(("opening", "fail"), [("固定开场。", False), ("", True)])
+async def test_compare_pcm_alternates_same_business_snapshot_without_writing_or_logging_content(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    opening: str,
+    fail: bool,
+) -> None:
+    store = Store(tmp_path)
+    settings = AppSettings.model_validate(
+        {
+            "conversation": {"mode": "sales"},
+            "sales": {"opening": opening, "instructions": "fixture-sop"},
+            "knowledge": {"store": {"dealer_name": "fixture-dealer"}},
+            "llm": {"model": "business", "api_key": "fixture-business"},
+            "tts": {"sample_rate": 8000},
+        }
+    )
+    await store.save_settings(settings)
+    await store.save_lead(LeadInfo(phone="10000000001", customer_info="fixture-lead"))
+    before = store.path.read_bytes()
+    (tmp_path / "openi.json").write_text(
+        json.dumps(
+            {
+                "base_url": "https://example.invalid/v1",
+                "api_key": "fixture-token",
+                "asr_model": "asr",
+                "llm_model": "gpu",
+                "service_tts_model": "tts",
+                "service_voice": "test",
+            }
+        )
+    )
+    question = tmp_path / "fixture-private.pcm"
+    audio = (1000).to_bytes(2, "little") * 320
+    question.write_bytes(audio)
+    seen: list[tuple[AppSettings, bytes, int, int]] = []
+
+    async def fake_sample(
+        current: AppSettings,
+        data: bytes,
+        *,
+        sequence: int,
+        input_sample_rate: int,
+        **kwargs: Any,
+    ) -> SampleResult:
+        seen.append((current, data, sequence, input_sample_rate))
+        if len(seen) == 1:
+            # 后续轮次应复用已读入的音频和模型配置。
+            question.unlink()
+            (tmp_path / "openi.json").unlink()
+        if fail and current.voice.pipeline == "gpu":
+            raise RuntimeError("fixture-token")
+        return SampleResult(sequence, 100 * sequence, 1000, True, "fixture-q", "fixture-a", None)
+
+    monkeypatch.setattr(benchmark_module, "measure_sample", fake_sample)
+    status = await benchmark(
+        argparse.Namespace(
+            compare_pcm=question,
+            question=None,
+            data_dir=tmp_path,
+            samples=2,
+            threshold=300,
+            timeout=5,
+            chunking=None,
+            vad_stop=None,
+        )
+    )
+    assert status == (2 if fail else 0)
+    assert [(s.voice.pipeline, seq) for s, _, seq, _ in seen] == [
+        ("gpu", 1),
+        ("seed_realtime", 1),
+        ("seed_realtime", 2),
+        ("gpu", 2),
+    ]
+    assert len({voice_module.realtime_prompt(s) for s, *_ in seen}) == 1
+    for current, data, _, rate in seen:
+        assert data == audio and rate == 16000 and current.tts.sample_rate == 24000
+        assert current.lead is None and current._knowledge_date is not None
+        assert current.llm.model == ("gpu" if current.voice.pipeline == "gpu" else "business")
+        assert not current.voice.ambient_noise_enabled
+        assert current.sales.opening == (opening or fallback_opening(settings, LeadInfo()))
+    assert store.path.read_bytes() == before and await store.list_calls() == []
+    output = capsys.readouterr().out
+    assert "fixture" not in output and "10000000001" not in output
+    rows = [json.loads(line) for line in output.splitlines()]
+    summary = rows[-1]["summary"]
+    assert summary["seed_realtime"]["median_ms"] == 150
+    assert summary["gpu"]["median_ms"] == (None if fail else 150)
+    assert summary["gpu"]["failed"] == (2 if fail else 0)
+    if fail:
+        assert not rows[0]["sample"]["ok"] and "effective_audio_ms" not in rows[0]["sample"]
+
+
 async def test_preparation_failure_is_sanitized_and_closes_the_model_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -127,12 +226,15 @@ async def test_timed_out_sample_cancels_and_joins_its_session(
     assert stopped.is_set()
 
 
+@pytest.mark.parametrize("service_vad", [0.3, 0.8])
 async def test_benchmark_runs_real_media_queues_and_counts_endpointing_wait(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, service_vad: float,
 ) -> None:
     class FixtureVAD(SileroVADAnalyzer):
         def __init__(self, *, params: VADParams) -> None:
             params.min_volume = 0
+            # 模拟实时服务自行判停，等待时长可能超过本地阈值加 500 ms。
+            params.stop_secs = service_vad
             super().__init__(params=params)
 
         def voice_confidence(self, buffer: bytes) -> float:
@@ -143,6 +245,7 @@ async def test_benchmark_runs_real_media_queues_and_counts_endpointing_wait(
             return Transcription(text="支持导出吗？")
 
     settings = AppSettings.model_validate({"consultation": {"opening": "您好，请讲。"}})
+    settings.voice.vad_stop_seconds = 0.1
     services = FixtureServices(
         FixtureSTT(settings.asr), ControlledLLM(block_first=False), ControlledTTS()
     )
@@ -157,7 +260,7 @@ async def test_benchmark_runs_real_media_queues_and_counts_endpointing_wait(
     )
     assert result.user_text == "支持导出吗？"
     assert result.assistant_text == "新的回答。"
-    assert 250 <= result.effective_audio_ms < 1000
+    assert service_vad * 1000 - 50 <= result.effective_audio_ms < 1500
     assert result.within_target
     assert result.server_latency is not None
     assert result.server_latency["kind"] == "reply"

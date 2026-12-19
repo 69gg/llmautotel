@@ -11,6 +11,7 @@ import sqlite3
 import struct
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from datetime import date
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -18,6 +19,7 @@ from typing import Any
 from loguru import logger
 from pipecat.frames.frames import ErrorFrame, TTSAudioRawFrame
 
+from llmautotel.lead import LeadInfo, fallback_opening
 from llmautotel.models import AppSettings, TurnLatency
 from llmautotel.providers import ProviderServices, create_tts_service
 from llmautotel.telephony.base import MediaCallbacks
@@ -202,22 +204,26 @@ async def measure_sample(
             driver.armed = True
             size = driver.input_sample_rate // 50 * 2
             speech = trim_trailing_silence(audio, driver.input_sample_rate, threshold)
-            # 先送 200 ms 静音，再按实时 20 ms 采集节奏提交，末尾足够触发 VAD。
+            # 先送 200 ms 静音，再按实时 20 ms 采集节奏提交。
             prefix = b"\0" * (size * 10)
-            tail_frames = math.ceil((settings.voice.vad_stop_seconds + 0.5) * 50)
-            payload = prefix + speech + b"\0" * (size * tail_frames)
+            payload = prefix + speech
             stopped_at: float | None = None
             start = clock()
             for offset in range(0, len(payload), size):
                 due = start + (offset // size + 1) * 0.02
                 await asyncio.sleep(max(0, due - clock()))
-                if offset + size == len(prefix) + len(speech):
+                if offset + size == len(payload):
                     stopped_at = clock()
                 await driver.callbacks.on_audio(
                     payload[offset : offset + size], driver.input_sample_rate
                 )
                 if errors:
                     raise BenchmarkFailure("pipeline_failed")
+            # 模拟麦克风继续送静音，避免按本机 VAD 阈值过早停止云端的输入流。
+            silence = bytes(size)
+            while not reply_done.is_set() and driver.first_audio_at is None:
+                await asyncio.sleep(0.02)
+                await driver.callbacks.on_audio(silence, driver.input_sample_rate)
             await reply_done.wait()
             await driver.wait_played()
             if errors:
@@ -268,6 +274,75 @@ def read_settings(data_dir: Path) -> AppSettings:
     return AppSettings.model_validate_json(row[0])
 
 
+async def compare_pcm(settings: AppSettings, args: argparse.Namespace) -> int:
+    """两条实时链路共用同一批次的业务资料和合成问句，仅输出计时与成败。"""
+    from llmautotel.openi import resolve_voice_settings
+    from llmautotel.seed_realtime import SeedRealtimeSession
+
+    audio = args.compare_pcm.read_bytes()
+    if audio.startswith(b"RIFF") and audio[8:12] == b"WAVE":
+        raise BenchmarkFailure("requires_raw_pcm")
+    rate = SeedRealtimeSession.input_rate
+    trim_trailing_silence(audio, rate, args.threshold)  # 建立计费连接前检查音频。
+    settings = settings.model_copy(deep=True)
+    settings._knowledge_date = date.today()
+    settings.lead = None
+    settings.voice.ambient_noise_enabled = False
+    active = settings.active_conversation
+    active.opening = active.opening.strip() or fallback_opening(settings, LeadInfo())
+    settings.voice.pipeline = "gpu"
+    gpu = resolve_voice_settings(settings, args.data_dir)
+    seed = settings.model_copy(deep=True)
+    seed.voice.pipeline = "seed_realtime"
+    seed.tts.sample_rate = SeedRealtimeSession.output_rate
+    times: dict[str, list[float]] = {"gpu": [], "seed_realtime": []}
+    target = settings.voice.response_target_ms
+    for sequence in range(1, args.samples + 1):
+        order = (gpu, seed) if sequence % 2 else (seed, gpu)
+        for current in order:
+            pipeline = current.voice.pipeline
+            sample: dict[str, Any] = {"sequence": sequence, "pipeline": pipeline}
+            try:
+                result = await measure_sample(
+                    current,
+                    audio,
+                    sequence=sequence,
+                    threshold=args.threshold,
+                    timeout=args.timeout,
+                    input_sample_rate=rate,
+                )
+            except Exception as error:
+                reason = "timeout" if isinstance(error, TimeoutError) else "sample_failed"
+                if isinstance(error, BenchmarkFailure):
+                    reason = str(error)
+                sample.update(
+                    ok=False,
+                    error=reason,
+                )
+            else:
+                times[pipeline].append(result.effective_audio_ms)
+                sample.update(
+                    ok=True,
+                    effective_audio_ms=result.effective_audio_ms,
+                    opening_effective_audio_ms=result.opening_effective_audio_ms,
+                    within_target=result.within_target,
+                )
+            print(json.dumps({"sample": sample}), flush=True)
+    summary = {
+        name: {
+            "successful": len(values),
+            "failed": args.samples - len(values),
+            "median_ms": median(values) if values else None,
+            "within_target": sum(value <= target for value in values),
+        }
+        for name, values in times.items()
+    }
+    print(json.dumps({"summary": summary, "target_ms": target}), flush=True)
+    if any(len(values) != args.samples for values in times.values()):
+        return 2
+    return 0 if all(max(values) <= target for values in times.values()) else 1
+
+
 async def benchmark(args: argparse.Namespace) -> int:
     settings = read_settings(args.data_dir)
     voice = settings.voice.model_dump()
@@ -276,14 +351,17 @@ async def benchmark(args: argparse.Namespace) -> int:
     if args.vad_stop is not None:
         voice["vad_stop_seconds"] = args.vad_stop
     settings.voice = type(settings.voice).model_validate(voice)
+    compare = getattr(args, "compare_pcm", None) is not None
     if (
         not 1 <= args.samples <= 20
         or not 1 <= args.threshold <= 32767
-        or not args.question.strip()
+        or (not compare and not args.question.strip())
         or not math.isfinite(args.timeout)
         or args.timeout <= 0
     ):
         raise BenchmarkFailure("invalid_benchmark_parameters")
+    if compare:
+        return await compare_pcm(settings, args)
     audio = await synthesize_question(settings, args.question, args.threshold)
     results: list[SampleResult] = []
     for sequence in range(1, args.samples + 1):
@@ -328,7 +406,11 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=RuntimeConfig.from_environment().data_dir)
-    parser.add_argument("--question", required=True, help="合成的测试问题，不包含私人资料")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--question", help="合成的测试问题，不包含私人资料")
+    source.add_argument(
+        "--compare-pcm", type=Path, help="用 16 kHz 单声道 PCM16LE 对照两条实时链路"
+    )
     parser.add_argument("--samples", type=int, default=3)
     parser.add_argument("--chunking", choices=("first_clause", "sentence"))
     parser.add_argument("--vad-stop", type=float)
