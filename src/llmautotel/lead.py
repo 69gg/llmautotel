@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
 import httpx
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 if TYPE_CHECKING:
+    from llmautotel.knowledge import Offer
     from llmautotel.models import AppSettings
 
 _FIELD_ALIASES = {
@@ -105,12 +107,17 @@ def format_lead_block(lead: LeadInfo) -> str:
     return lead.prompt_block()
 
 
+def _active_promotions(settings: AppSettings) -> list[Offer]:
+    day = settings._knowledge_date or date.today()
+    return [offer for offer in settings.knowledge.promotions if offer.active_on(day)]
+
+
 def _knowledge_brief(settings: AppSettings) -> str:
     store = settings.knowledge.store
     models = "、".join(m.name for m in settings.knowledge.models[:8] if m.name.strip())
     promotions = "；".join(
         promotion.name + (f"（{promotion.amount}）" if promotion.amount else "")
-        for promotion in settings.knowledge.promotions[:4]
+        for promotion in _active_promotions(settings)[:4]
         if promotion.name.strip()
     )
     rows = [
@@ -194,7 +201,7 @@ def fallback_opening(settings: AppSettings, lead: LeadInfo) -> str:
     if lead.intended_model:
         parts.append(f"您之前关注过{lead.intended_model}")
     promotion = next(
-        (p for p in settings.knowledge.promotions if p.name.strip() or p.amount.strip()), None
+        (p for p in _active_promotions(settings) if p.name.strip() or p.amount.strip()), None
     )
     if promotion is not None:
         offer = promotion.amount or promotion.name

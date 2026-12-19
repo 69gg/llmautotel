@@ -5,14 +5,18 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from llmautotel.config import RuntimeConfig
 from llmautotel.gender import GenderResult, GenderServiceClient, GenderTap
+from llmautotel.knowledge import Offer
 from llmautotel.lead import LeadInfo, fallback_opening, format_lead_block, normalize_phone
 from llmautotel.main import create_app
 from llmautotel.models import AppSettings
@@ -83,6 +87,33 @@ async def test_generate_opening_without_llm_returns_empty() -> None:
     from llmautotel.lead import generate_opening
 
     assert await generate_opening(AppSettings(), lead()) == ""
+
+
+@pytest.mark.parametrize("snapshot", [date(2000, 1, 1), None])
+async def test_opening_and_fallback_use_only_active_promotions(
+    monkeypatch: pytest.MonkeyPatch, snapshot: date | None
+) -> None:
+    from llmautotel.lead import generate_opening
+
+    settings = AppSettings.model_validate(
+        {"llm": {"base_url": "https://model.example", "model": "fixture", "api_key": "test"}}
+    )
+    settings._knowledge_date = snapshot
+    day = snapshot or date.today()
+    settings.knowledge.promotions = [
+        Offer(name="已过期", valid_to=(day - timedelta(days=1)).isoformat()),
+        Offer(name="未开始", valid_from=(day + timedelta(days=1)).isoformat()),
+        Offer(name="日期有误", valid_to="invalid"),
+        Offer(name="无效日期", valid_from="invalid"),
+        Offer(name="当日专享", valid_from=day.isoformat(), valid_to=day.isoformat()),
+    ]
+    post = AsyncMock(side_effect=httpx.ConnectError("offline"))
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    assert await generate_opening(settings, lead()) == ""
+    prompt = post.await_args.kwargs["json"]["messages"][-1]["content"]
+    for text in (prompt, fallback_opening(settings, lead())):
+        assert "当日专享" in text
+        assert all(offer.name not in text for offer in settings.knowledge.promotions[:-1])
 
 
 async def test_store_leads_roundtrip(tmp_path: Path) -> None:
