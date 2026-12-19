@@ -68,6 +68,7 @@ async def test_gpu_sends_the_same_instructions_as_seed_and_only_required_setting
     settings.voice.playback_speed = 1.25
     settings.voice.gender_service_url = "http://private-classifier.invalid"
     settings.sales.instructions = "先问到店时间"
+    settings.sales.phone_prompts.contact = "客户不方便时询问回访时间"
     settings.consultation.instructions = "先解答问题"
     settings.active_conversation.opening = "您好，欢迎咨询。"
     settings.active_conversation.product_info = "周日营业"
@@ -94,6 +95,12 @@ async def test_gpu_sends_the_same_instructions_as_seed_and_only_required_setting
     seed.voice.pipeline = "seed_realtime"
     instructions = session_config(seed, relay.input_rate, relay.output_rate)["instructions"]
     assert start["instructions"] == instructions
+    if mode == "sales":
+        role = instructions.split("。", 1)[0]
+        assert "甲乙车行" in role and "AI" in role
+        assert settings.sales.phone_prompts.contact in instructions
+    else:
+        assert settings.sales.phone_prompts.contact not in instructions
     for fact in ("周日营业", "甲乙车行", "星光", "十八万", "支持座椅加热", "手动挂断"):
         assert fact in instructions
     assert ("周女士" in instructions) == (mode == "sales")
