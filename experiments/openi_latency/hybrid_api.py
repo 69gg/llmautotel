@@ -213,11 +213,18 @@ class ModelAPI:
         self.fla = enable_fla(models, config)
         self.decoder = capture_decoder(models, config)
         self.last_generation: dict[str, int | float] = {}
+        self.last_asr: dict[str, float] = {}
 
     def transcribe(self, pcm: bytes, cancelled: threading.Event) -> Iterator[str]:
         with acquired(self.locks["asr"], cancelled):
-            self.models.asr.reset()
-            yield self.models.asr.feed(pcm, final=True)
+            started = time.monotonic()
+            result = self.models.asr.recognize(pcm)
+            self.last_asr = {
+                "request_ms": round((time.monotonic() - started) * 1000, 1),
+                "model_ms": round(self.models.asr.compute_seconds * 1000, 1),
+            }
+            if not cancelled.is_set():
+                yield result
 
     def speech(self, text: str, cancelled: threading.Event) -> Iterator[bytes]:
         if __package__:
@@ -492,6 +499,7 @@ def create_app(config: dict[str, Any], backend: Any) -> FastAPI:
                 "prefix_hits": backend.prefix.hits,
                 "prefix_builds": backend.prefix.builds,
                 "last_generation": backend.last_generation,
+                "last_asr": backend.last_asr,
             }
         return catalog
 

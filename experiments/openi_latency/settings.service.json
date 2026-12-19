@@ -185,6 +185,7 @@
   "serve_models": true,
   "serve_realtime": true,
   "service_tts_first_audio_priority": true,
+  "service_asr_warmup": true,
   "service_max_input_tokens": 16384,
   "service_llm_prefix_min_tokens": 512,
   "service_llm_cuda_graph": true,

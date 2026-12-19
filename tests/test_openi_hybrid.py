@@ -2,14 +2,30 @@
 
 from __future__ import annotations
 
+import io
+import json
 import threading
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
 
-from experiments.openi_latency.hybrid_worker import QwenPCM
+from experiments.openi_latency.hybrid_worker import ASRProcess, QwenPCM
+
+
+def test_utterance_uses_one_request_with_raw_pcm(monkeypatch: pytest.MonkeyPatch) -> None:
+    worker = ASRProcess.__new__(ASRProcess)
+    stream = io.BytesIO()
+    worker.timeout = 1
+    monkeypatch.setattr(worker, "process", SimpleNamespace(stdin=stream), raising=False)
+    monkeypatch.setattr(worker, "receive", lambda timeout: {"text": "收到"})
+    audio = b"\x00\n\xff\x00" * 320
+    assert worker.recognize(audio) == "收到"
+    header, payload = stream.getvalue().split(b"\n", 1)
+    assert json.loads(header) == {"type": "utterance", "nbytes": len(audio), "final": True}
+    assert payload == audio
 
 
 def settings() -> dict[str, Any]:

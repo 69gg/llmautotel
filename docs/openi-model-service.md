@@ -8,6 +8,10 @@
 
 替换任务前先核对私库分支、运行版本和挂载，确认无通话，停止旧任务并确认已停止，再用原规格启动新任务。以新任务的正式入口更新主站 `openi.json`，保留原文件备份。
 
+## SenseVoiceSmall 识别
+
+`hybrid_asr.py`、`hybrid_worker.py` 和 `hybrid_api.py` 配套更新。整句请求在 ASR 子进程内重置上下文，按长度接收原始 PCM，一次往返完成识别。旧的分块实验仍支持独立重置。启用 `service_asr_warmup` 后使用原有参考音在启动时预热，参考转写仅用于本机音色准备。`GET /v1/models` 的 `inference.last_asr` 分别记录整句处理和模型调用的毫秒数。
+
 ## Qwen3.5 推理加速
 
 部署时将 `qwen_inference.py` 和 `hybrid_api.py` 一起同步。私有 `settings.run.json` 中的 `service_llm_prefix_min_tokens` 设为 512 时，GPU 在内存中保留一份系统指令快照，设为 0 或省略即可关闭。完整模板仍受输入长度限制。启智实时通话只复用业务端下发的原始指令，逐 token 校验后复制各层状态，单独计算动态提示和对话历史。工具请求跳过复用。鉴权访问 `GET /v1/models` 的 `inference` 可查看缓存长度、命中和构建次数。

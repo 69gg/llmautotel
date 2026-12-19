@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import importlib.metadata
 import json
 import sys
@@ -41,16 +40,19 @@ def main() -> None:
             "versions": {p: importlib.metadata.version(p) for p in ["funasr", "transformers"]},
         }
     )
-    for line in sys.stdin:
+    source = sys.stdin.buffer
+    for line in source:
         command = json.loads(line)
         try:
-            if command["type"] == "reset":
+            pcm = source.read(command["nbytes"])
+            if len(pcm) != command["nbytes"]:
+                raise EOFError("incomplete_asr_audio")
+            if command["type"] in {"utterance", "reset"}:
                 asr.reset()
-                text = ""
-            else:
-                text = asr.feed(
-                    base64.b64decode(command["pcm"], validate=True), final=command["final"]
-                )
+            text = ""
+            if command["type"] != "reset":
+                with torch.inference_mode():
+                    text = asr.feed(pcm, final=command["final"])
             emit_asr({"text": text, "compute_seconds": asr.compute_seconds})
         except Exception as exc:
             emit_asr({"error": type(exc).__name__})

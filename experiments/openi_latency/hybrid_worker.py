@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import importlib.metadata
 import json
 import queue
@@ -36,16 +35,14 @@ class ASRProcess:
             ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            text=True,
-            bufsize=1,
         )
         self.events: queue.Queue[dict[str, Any]] = queue.Queue()
 
         def read() -> None:
             assert self.process.stdout is not None
             for line in self.process.stdout:
-                if line.startswith("ASR_EVENT:"):
-                    self.events.put(json.loads(line.removeprefix("ASR_EVENT:")))
+                if line.startswith(b"ASR_EVENT:"):
+                    self.events.put(json.loads(line.removeprefix(b"ASR_EVENT:")))
             self.events.put({"error": "asr_process_exited"})
 
         threading.Thread(target=read, daemon=True).start()
@@ -62,9 +59,12 @@ class ASRProcess:
             raise RuntimeError(str(result["error"]))
         return result
 
-    def request(self, message: dict[str, Any]) -> dict[str, Any]:
+    def request(self, message: dict[str, Any], pcm: bytes = b"") -> dict[str, Any]:
         assert self.process.stdin is not None
-        self.process.stdin.write(json.dumps(message) + "\n")
+        header = json.dumps(message | {"nbytes": len(pcm)}).encode() + b"\n"
+        self.process.stdin.write(header)
+        if pcm:
+            self.process.stdin.write(pcm)
         self.process.stdin.flush()
         result = self.receive(self.timeout)
         self.compute_seconds = float(result.get("compute_seconds", 0))
@@ -74,11 +74,10 @@ class ASRProcess:
         self.request({"type": "reset"})
 
     def feed(self, audio: bytes, *, final: bool = False) -> str:
-        return str(
-            self.request(
-                {"type": "audio", "pcm": base64.b64encode(audio).decode(), "final": final}
-            ).get("text", "")
-        )
+        return str(self.request({"type": "audio", "final": final}, audio).get("text", ""))
+
+    def recognize(self, audio: bytes) -> str:
+        return str(self.request({"type": "utterance", "final": True}, audio)["text"])
 
 
 class QwenPCM:
@@ -158,6 +157,13 @@ class HybridModels(Models):
         started = time.perf_counter()
         emit({"type": "status", "phase": "loading_isolated_asr"})
         self.asr = ASRProcess(root, config)
+        self.reference_text = ""
+        if config.get("service_asr_warmup", False):
+            # 同一份本机参考音用于预热和克隆音色，不使用客户录音。
+            reference, rate = torchaudio.load(config["qwen3_reference_audio"])
+            audio = torchaudio.functional.resample(reference.mean(0), rate, 16000)
+            pcm = (audio.clamp(-1, 1) * 32767).to(torch.int16).numpy().tobytes()
+            self.reference_text = self.asr.recognize(pcm).strip()
         emit({"type": "status", "phase": "loading_hybrid_llm"})
         self.tokenizer = AutoTokenizer.from_pretrained(paths["llm"], local_files_only=True)
         self.llm = (
