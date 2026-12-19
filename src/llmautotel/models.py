@@ -1,10 +1,19 @@
 """应用配置和公开响应；密钥从不进入公开模型。"""
 
 from collections.abc import Mapping
+from datetime import date
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationInfo, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SecretStr,
+    ValidationInfo,
+    field_validator,
+)
 
 from llmautotel.knowledge import KnowledgeSettings
 from llmautotel.lead import LeadInfo
@@ -117,7 +126,8 @@ class TTSSettings(ProviderSettings):
 
 
 CloudRealtimeProvider = Literal["qwen_realtime", "glm_realtime", "step_realtime", "baidu_realtime"]
-VoicePipeline = CloudRealtimeProvider | Literal["local", "gpu", "seed_realtime"]
+ComparisonPipeline = Literal["gpu", "seed_realtime"]
+VoicePipeline = CloudRealtimeProvider | Literal["local"] | ComparisonPipeline
 
 
 class RealtimeModelSettings(StrictModel):
@@ -145,6 +155,8 @@ class VoiceSettings(StrictModel):
 
 
 class AppSettings(StrictModel):
+    # 仅浏览器试呼固定政策有效期的计算日期，不允许从设置接口改写。
+    _knowledge_date: date | None = PrivateAttr(default=None)
     conversation: ConversationSettings = Field(default_factory=ConversationSettings)
     consultation: ConsultationSettings = Field(default_factory=ConsultationSettings)
     sales: SalesSettings = Field(default_factory=SalesSettings)
@@ -276,8 +288,13 @@ def parse_usage_payload(payload: Mapping[str, Any] | None) -> TokenUsage | None:
     return TokenUsage(prompt_tokens=prompt, completion_tokens=completion, total_tokens=total)
 
 
+COMPARISON_FIELDS = ("conversation", "sales", "consultation", "knowledge", "sop", "voice", "lead")
+
+
 class CallRecord(StrictModel):
     id: str
+    compare_with: str | None = None
+    knowledge_date: date | None = None
     started_at: str
     ended_at: str | None = None
     status: Literal["connecting", "active", "ended", "failed"] = "connecting"
@@ -295,3 +312,13 @@ class CallRecord(StrictModel):
     remote_id: str | None = None
     state: str = "connecting"
     customer_gender: str = ""
+
+    @property
+    def can_compare(self) -> bool:
+        return (
+            self.channel == "browser"
+            and self.status == "ended"
+            and bool(self.ended_at)
+            and self.settings.get("voice", {}).get("pipeline") in {"gpu", "seed_realtime"}
+            and all(field in self.settings for field in COMPARISON_FIELDS)
+        )

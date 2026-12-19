@@ -17,7 +17,7 @@ from llmautotel.dialogue import DialogueManager
 from llmautotel.gender import gender_note
 from llmautotel.models import AppSettings, LatencyPart, TurnLatency
 from llmautotel.remote_voice import RemoteVoiceSession
-from llmautotel.voice import VoiceCallbacks, conversation_prompt
+from llmautotel.voice import VoiceCallbacks, realtime_prompt
 
 if TYPE_CHECKING:
     from pipecat.transports.base_transport import BaseTransport
@@ -31,10 +31,7 @@ ASR = "conversation.item.input_audio_transcription"
 def session_config(settings: AppSettings, input_rate: int, output_rate: int) -> dict[str, Any]:
     return {
         "model": MODEL,
-        "instructions": (
-            conversation_prompt(settings, auto_hangup=False)
-            + "\n仅在资料中有明确价格依据时，才可以确认车型符合客户预算。"
-        ),
+        "instructions": realtime_prompt(settings),
         "audio": {
             "input": {"format": {"type": "pcm", "rate": input_rate}},
             "output": {

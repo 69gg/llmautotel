@@ -6,6 +6,7 @@ import hashlib
 import io
 import struct
 import tarfile
+from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Any
 
@@ -128,9 +129,11 @@ def test_realtime_lock_respects_linux_image_python(version: str) -> None:
     ]
     environment = {"sys_platform": "linux", "python_version": version}
     active = {
-        item.name for item in packages
+        item.name: item for item in packages
         if item.marker is None or item.marker.evaluate(environment)
     }
+    # GPU 没有安装 WebRTC 扩展，播放速度和底噪模块仍要直接导入同版 PyAV。
+    assert package_version("av") in active["av"].specifier
     assert "httpx2" in active
     assert "httpx2-jsfetch" not in active  # 仅用于 Emscripten，不适用于 GPU Linux。
     assert ("wait-for2" in active) == (version == "3.11")

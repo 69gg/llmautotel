@@ -244,6 +244,7 @@ async def start_session(
     opening: str = "",
     asr_timeout: float = 30.0,
     conversation_mode: ConversationMode = "sales",
+    realtime_instructions: str | None = None,
 ) -> RunningSession:
     recorder = Recorder()
     transport = LocalTransport(recorder)
@@ -263,7 +264,12 @@ async def start_session(
     settings.consultation.product_info = "咨询产品支持导出 PDF。"
     settings.active_conversation.opening = opening
     settings.asr.timeout_seconds = asr_timeout
-    session = VoiceSession(cast(SmallWebRTCConnection, object()), settings, recorder.callbacks())
+    session = VoiceSession(
+        cast(SmallWebRTCConnection, object()),
+        settings,
+        recorder.callbacks(),
+        realtime_instructions=realtime_instructions,
+    )
     task = asyncio.create_task(session.run())
     await asyncio.wait_for(transport.outgoing.started.wait(), timeout=3)
     return RunningSession(session, task, recorder, transport, services)
@@ -323,6 +329,42 @@ async def test_fixed_opening_uses_tts_and_same_spoken_context(
         assert {"role": "assistant", "content": "您好，我是 AI 助手。"} in (
             running.services.llm.inputs[0]
         )
+    finally:
+        await running.close()
+
+
+async def test_gpu_uses_supplied_instructions_and_gender_without_local_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    instructions = "仅介绍当天在售的车型。由用户手动挂断。"
+    running = await start_session(monkeypatch, realtime_instructions=instructions)
+    try:
+        await running.ready()
+        await wait_state(running, "listening")
+        assert not running.services.llm.inputs
+        assert running.session._conversation is not None
+        context = running.session._conversation.context
+        assert not context.tools
+        assert context.get_messages() == [{"role": "system", "content": instructions}]
+        for turn, text in enumerate(("我想买车，预算三十万。", "还有别的吗？"), start=1):
+            await running.frame(VADUserStartedSpeakingFrame())
+            await running.frame(VADUserStoppedSpeakingFrame(stop_secs=0.3))
+            await running.frame(TranscriptionFrame(text, "user", "now", finalized=True))
+            await wait_messages(running.recorder, 2 * turn)
+            if turn == 1:
+                running.session.apply_customer_gender("unknown")
+                running.session.apply_customer_gender("female")
+                running.session.apply_customer_gender("male")
+        first, second = running.services.llm.inputs
+        assert first == [
+            {"role": "system", "content": instructions},
+            {"role": "user", "content": "我想买车，预算三十万。"},
+        ]
+        note = second[0]["content"]
+        assert note.startswith(instructions)
+        assert note.count("【客户性别】") == 1 and "女士" in note
+        assert "当前阶段" in note
+        assert second[-1] == {"role": "user", "content": "还有别的吗？"}
     finally:
         await running.close()
 

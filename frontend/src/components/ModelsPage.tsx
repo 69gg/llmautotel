@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { SEED_VOICE_CATALOG } from '../seedVoices';
-import { settingsUpdate, type Settings } from '../types';
+import { comparisonPipelines, pipelineLabels, settingsUpdate, type Settings } from '../types';
 import { Icon } from './Icon';
 
 const DEFAULT_VOICE = 'zh_female_vv_jupiter_bigtts';
@@ -13,6 +13,7 @@ export function ModelsPage({ settings, onSave }: { settings: Settings; onSave: (
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [dirty, setDirty] = useState(false);
+  const savedPipeline = settings.voice.pipeline ?? 'local';
   const savedVoice = draft.voice.seed_realtime_voice ?? '';
   const voice = savedVoice || DEFAULT_VOICE;
   const known = SEED_VOICE_CATALOG.some(item => item.id === voice);
@@ -35,7 +36,6 @@ export function ModelsPage({ settings, onSave }: { settings: Settings; onSave: (
             ...draft,
             voice: {
               ...draft.voice,
-              pipeline: 'seed_realtime',
               seed_realtime_voice: draft.voice.seed_realtime_voice || DEFAULT_VOICE,
             },
           },
@@ -54,11 +54,17 @@ export function ModelsPage({ settings, onSave }: { settings: Settings; onSave: (
   }
 
   return <form className="settings-form" onSubmit={save}>
-    <div className="page-heading"><div><p className="eyebrow">语音设置</p><h1>模型连接</h1><p className="subtle">固定使用火山 Seed-Realtime，选择音色并调整停口确认和首段合成；耗时目标作为测试参照。</p></div><button className="button primary save-top" type="submit" disabled={saving}><Icon name={dirty ? 'arrow' : 'check'} size={17} />{saving ? '保存中…' : '保存配置'}</button></div>
+    <div className="page-heading"><div><p className="eyebrow">语音设置</p><h1>模型连接</h1><p className="subtle">设置所有账号的默认语音链路。单次试呼可在“语音通话”页切换。</p></div><button className="button primary save-top" type="submit" disabled={saving}><Icon name={dirty ? 'arrow' : 'check'} size={17} />{saving ? '保存中…' : '保存配置'}</button></div>
     <section className="config-section" aria-labelledby="pipeline-heading">
-      <div className="section-heading"><span className="section-index">01</span><div><h2 id="pipeline-heading">处理链路</h2><p>端到端语音，固定使用火山引擎 Seed-Realtime。</p></div></div>
+      <div className="section-heading"><span className="section-index">01</span><div><h2 id="pipeline-heading">处理链路</h2><p>两条链路共用知识库、销售手册、SOP 和线索。</p></div></div>
       <div className="form-content">
-        <label className="field"><span>处理链路</span><select aria-label="处理链路" value="seed_realtime" disabled><option value="seed_realtime">火山 Seed-Realtime</option></select><small>已确认固定为火山 Seed-Realtime（端到端语音）；其它链路暂不启用。</small></label>
+        <label className="field"><span>默认处理链路</span>
+          <select aria-label="处理链路" value={draft.voice.pipeline ?? 'local'} onChange={event => updateVoice('pipeline', event.target.value)}>
+            {comparisonPipelines.map(id => <option key={id} value={id}>{pipelineLabels[id]}</option>)}
+            {savedPipeline !== 'seed_realtime' && savedPipeline !== 'gpu' && <option value={savedPipeline}>{pipelineLabels[savedPipeline]}</option>}
+          </select>
+          <small>火山使用端到端语音模型。启智使用服务器配置的语音识别、文本模型和语音合成服务。</small>
+        </label>
         <label className="field">
           <span>Seed-Realtime 音色</span>
           <select
@@ -85,12 +91,12 @@ export function ModelsPage({ settings, onSave }: { settings: Settings; onSave: (
             {!customVoice && <option value={CUSTOM_OPTION}>自定义音色 ID…</option>}
           </select>
           {customVoice && <input aria-label="自定义音色 ID" value={savedVoice} onChange={event => updateVoice('seed_realtime_voice', event.target.value)} placeholder="粘贴火山音色 ID，例如 S_xxxx" />}
-          <small>目录音色均已用当前账号实测可用；换音色保存后下一通生效。完整目录见 docs/seed-voices.md。</small>
+          <small>仅在使用火山 Seed-Realtime 时生效。启智沿用自部署服务的参考音色。</small>
         </label>
       </div>
     </section>
     <section className="config-section" aria-labelledby="voice-heading">
-      <div className="section-heading"><span className="section-index">02</span><div><h2 id="voice-heading">语音节奏与响应</h2><p>调整停口确认和首段合成；耗时目标作为测试参照。</p></div></div>
+      <div className="section-heading"><span className="section-index">02</span><div><h2 id="voice-heading">语音节奏与响应</h2><p>启智支持独立调整语音检测和合成断句。火山由模型处理。</p></div></div>
       <div className="form-content">
         <label className="field"><span>播放语速 <em>倍</em></span><input aria-label="播放语速" type="number" min={0.8} max={1.5} step={0.05} value={draft.voice.playback_speed ?? 1} onChange={event => updateVoice('playback_speed', Number(event.target.value))} /><small>保留原音调；1 为原速，1.15 为稍快。保存后下一通生效。</small></label>
         <div className="field-pair"><label className="field"><span>合成断句</span><select aria-label="合成断句" value={draft.voice.response_chunking ?? 'first_clause'} onChange={event => updateVoice('response_chunking', event.target.value)}><option value="first_clause">首段短句（低延迟）</option><option value="sentence">完整句子（旧版）</option></select></label><label className="field"><span>首段最少字数</span><input aria-label="首段最少字数" type="number" min={4} max={40} step={1} value={draft.voice.first_clause_min_chars ?? 8} onChange={event => updateVoice('first_clause_min_chars', Number(event.target.value))} /><small>达到字数且遇到中文分句边界后合成，不在金额或型号中间截断。</small></label></div>

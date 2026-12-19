@@ -71,6 +71,13 @@ input, textarea, select { width: 100%; outline: none; border: 1px solid #dce1d5;
 .phone-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
 .phone-fields .secret-line { grid-column: 1 / -1; }
 .record-source { padding-top: 20px; }
+.call-options { display: grid; gap: 10px; width: min(100%, 360px); margin-bottom: 16px; }
+.call-options label { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 12px; color: #4c5d4f; font-size: 12px; }
+.call-options select { padding: 8px 10px; overflow: hidden; text-overflow: ellipsis; }
+.call-options small { color: #627759; line-height: 1.7; font-size: 11px; text-align: center; }
+.call-page .call-meta { gap: 12px; align-items: baseline; line-height: 1.6; }
+.call-page .call-time { flex-shrink: 0; }
+.call-page .call-surface:has(.call-options) .voice-orb { margin: 18px 0; }
 .record-source > span { color: #96a48a; font-size: 9px; }
 .record-source p { color: #607851; font-size: 11px; line-height: 1.9; margin: 8px 0 0; overflow-wrap: anywhere; }
 @media (max-width: 800px) { .sidebar nav { gap: 2px; }.nav-item { padding-inline: 9px; } }

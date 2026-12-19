@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from llmautotel.models import AppSettings
+from llmautotel.openi import resolve_voice_settings
 from llmautotel.sessions import SessionManager
 from llmautotel.store import Store
 from llmautotel.telephony.factory import missing_phone_fields
@@ -62,13 +63,21 @@ class IncomingService:
     def pause(self) -> None:
         self._closing = True
 
+    def _missing(self, settings: AppSettings, provider: TelephonyProviderName) -> list[str]:
+        if provider in {"asterisk", "freeswitch"} and getattr(settings.telephony, provider).enabled:
+            try:
+                settings = resolve_voice_settings(settings, self.store.path.parent)
+            except ValueError:
+                return ["启智 OpenI 语音服务"]
+        return missing_phone_fields(settings, provider, direction="inbound")
+
     async def status(self) -> list[dict[str, Any]]:
         settings = await self.store.get_settings()
         result: list[dict[str, Any]] = []
         for provider in PROVIDER_NAMES:
             config = getattr(settings.telephony, provider)
             state = dict(self._states.get(provider, {"state": "connecting", "error": None}))
-            missing = missing_phone_fields(settings, provider, direction="inbound")
+            missing = self._missing(settings, provider)
             if not config.enabled or not config.inbound_enabled:
                 state = {"state": "disabled", "error": None}
             elif missing:
@@ -87,7 +96,7 @@ class IncomingService:
                 settings = await self.store.get_settings()
                 config = getattr(settings.telephony, provider)
                 enabled = config.enabled and config.inbound_enabled
-                missing = missing_phone_fields(settings, provider, direction="inbound")
+                missing = self._missing(settings, provider)
                 changed = snapshot is not None and config != getattr(snapshot.telephony, provider)
                 active = await self.sessions.active_record()
                 in_use = (

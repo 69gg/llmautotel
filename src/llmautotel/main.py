@@ -24,7 +24,7 @@ from llmautotel.brochure import BrochureError, extract_brochure
 from llmautotel.config import RuntimeConfig
 from llmautotel.knowledge import Brochure, touch
 from llmautotel.lead import LeadInfo
-from llmautotel.models import AppSettings, CallRecord
+from llmautotel.models import AppSettings, CallRecord, ComparisonPipeline
 from llmautotel.sessions import SessionManager
 from llmautotel.sop import SopError, SopPublish, SopWorkbench, compile_sop
 from llmautotel.sop_publish import apply_publish
@@ -316,8 +316,12 @@ def create_app(runtime: RuntimeConfig | None = None) -> FastAPI:
 
     @app.post("/api/calls", status_code=201)
     async def start_call(request: Request, body: StartCallRequest | None = None) -> dict[str, Any]:
+        options = body or StartCallRequest()
         return await request.app.state.sessions.start(
-            account=resolve_account(request), lead=body.lead if body else None
+            account=resolve_account(request),
+            lead=options.lead,
+            pipeline=options.pipeline,
+            compare_with=options.compare_with,
         )
 
     @app.post("/api/telephony/calls", status_code=201)
@@ -568,6 +572,8 @@ class PhoneRequest(BaseModel):
 
 class StartCallRequest(BaseModel):
     lead: LeadInfo | None = None
+    pipeline: ComparisonPipeline | None = None
+    compare_with: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class OfferRequest(BaseModel):

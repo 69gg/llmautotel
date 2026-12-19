@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 from uuid import uuid4
@@ -16,7 +16,16 @@ from fastapi import HTTPException
 
 from llmautotel.knowledge import knowledge_models
 from llmautotel.lead import LeadInfo, fallback_opening, generate_opening
-from llmautotel.models import AppSettings, CallRecord, TokenUsage, TranscriptEntry, TurnLatency
+from llmautotel.models import (
+    COMPARISON_FIELDS,
+    AppSettings,
+    CallRecord,
+    ComparisonPipeline,
+    TokenUsage,
+    TranscriptEntry,
+    TurnLatency,
+)
+from llmautotel.openi import resolve_voice_settings
 from llmautotel.outbound import check_dial_allowed, now_local, outcome_from_record
 from llmautotel.profile import extract_profile
 from llmautotel.store import Store
@@ -144,20 +153,78 @@ class SessionManager:
                 return active
         return None
 
-    async def start(self, *, account: str = "", lead: LeadInfo | None = None) -> dict[str, Any]:
+    def _voice_settings(self, settings: AppSettings) -> AppSettings:
+        if settings.voice.pipeline == "gpu" and any(
+            call.settings.voice.pipeline == "gpu"
+            and call.record.provider not in {"aliyun", "tencent"}
+            for call in self._calls.values()
+        ):
+            raise HTTPException(409, "启智 GPU 正在通话，请稍后再试或选择 Seed。")
+        try:
+            return resolve_voice_settings(settings, self.store.path.parent)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    async def _comparison(self, settings: AppSettings, account: str, call_id: str) -> AppSettings:
+        source = await self.store.get_call(call_id)
+        if source is None or source.account != account or source.channel != "browser":
+            raise HTTPException(404, "找不到可对照的浏览器通话")
+        if not source.ended_at or source.status != "ended":
+            raise HTTPException(409, "请选择正常结束的通话进行对照")
+        # 只还原业务和语音参数。端点、密钥、线路及企微配置始终来自当前服务器。
+        if not source.can_compare:
+            raise HTTPException(422, "请选择具备完整业务快照的启智或 Seed 通话")
+        try:
+            snapshot = AppSettings.model_validate(
+                {k: source.settings[k] for k in COMPARISON_FIELDS}
+            )
+            day = (
+                source.knowledge_date
+                or datetime.fromisoformat(source.started_at).astimezone().date()
+            )
+        except (KeyError, ValueError):
+            raise HTTPException(422, "原通话缺少完整业务快照，请重新试呼") from None
+        snapshot.voice.gender_service_url = settings.voice.gender_service_url
+        result = settings.model_copy(update={k: getattr(snapshot, k) for k in COMPARISON_FIELDS})
+        result._knowledge_date = day
+        return result
+
+    async def start(
+        self,
+        *,
+        account: str = "",
+        lead: LeadInfo | None = None,
+        pipeline: ComparisonPipeline | None = None,
+        compare_with: str | None = None,
+    ) -> dict[str, Any]:
         async with self._lock:
             if len(self._calls) >= self._max_concurrent_calls:
                 raise HTTPException(409, "当前并发通话数已达上限，请稍后再试")
-            settings = await self.store.get_settings()
+            business = await self.store.get_settings()
+            if compare_with:
+                if lead is not None:
+                    raise HTTPException(422, "对照通话复用原线索，不能另传线索")
+                business = await self._comparison(business, account, compare_with)
+                if pipeline is None:
+                    pipeline = (
+                        "gpu" if business.voice.pipeline == "seed_realtime" else "seed_realtime"
+                    )
+            else:
+                business._knowledge_date = date.today()
+            if pipeline is not None:
+                business.voice.pipeline = pipeline
+            settings = self._voice_settings(business)
             missing = settings.missing_call_fields()
             if missing:
                 raise HTTPException(422, "请先配置：" + "、".join(missing))
-            if lead is None:
-                # 浏览器试呼没有号码：默认从已导入线索里随机挑一条来生成开场白。
-                lead = await self.store.random_lead()
-            settings = await self._with_lead(settings, lead)
+            if not compare_with:
+                if lead is None:
+                    lead = await self.store.random_lead()
+                settings = await self._with_lead(settings, lead, business=business)
             record = CallRecord(
                 id=str(uuid4()),
+                compare_with=compare_with,
+                knowledge_date=settings._knowledge_date,
                 started_at=now(),
                 account=account,
                 settings=settings.public(),
@@ -183,13 +250,12 @@ class SessionManager:
                 },
             }
 
-    async def _with_lead(self, settings: AppSettings, lead: LeadInfo | None) -> AppSettings:
-        """为这一通电话按线索生成开场白（没有线索时为通用开场白）。
-
-        固定开场白已取消：开场白不再取店铺全局配置，而是每通电话按线索/门店资料生成。
-        """
+    async def _with_lead(
+        self, settings: AppSettings, lead: LeadInfo | None, *, business: AppSettings | None = None
+    ) -> AppSettings:
+        """两条语音链路都用同一个业务文本服务生成开场。"""
         target = lead if lead is not None else LeadInfo()
-        generated = await generate_opening(settings, target)
+        generated = await generate_opening(business or settings, target)
         opening = generated or fallback_opening(settings, target)
         updates: dict[str, object] = {}
         if lead is not None:
@@ -197,9 +263,7 @@ class SessionManager:
         if settings.conversation.mode == "sales":
             updates["sales"] = settings.sales.model_copy(update={"opening": opening})
         else:
-            updates["consultation"] = settings.consultation.model_copy(
-                update={"opening": opening}
-            )
+            updates["consultation"] = settings.consultation.model_copy(update={"opening": opening})
         return settings.model_copy(update=updates)
 
     async def start_phone(
@@ -218,11 +282,16 @@ class SessionManager:
                 raise HTTPException(409, "当前电话线路已有通话进行中，请先挂断")
             if len(self._calls) >= self._max_concurrent_calls:
                 raise HTTPException(409, "当前并发通话数已达上限，请稍后再试")
-            settings = await self.store.get_settings()
+            business = await self.store.get_settings()
+            settings = (
+                self._voice_settings(business)
+                if provider in {"asterisk", "freeswitch"}
+                else business
+            )
             if lead is None:
                 lead = await self.store.get_lead(number)
             # 电话不随机猜测来电人身份：号码匹配不到线索时使用通用开场白。
-            settings = await self._with_lead(settings, lead)
+            settings = await self._with_lead(settings, lead, business=business)
             if not getattr(settings.telephony, provider).enabled:
                 raise HTTPException(422, "所选电话 provider 未启用")
             missing = missing_phone_fields(settings, provider)
@@ -285,6 +354,8 @@ class SessionManager:
                 raise HTTPException(409, "当前电话线路已有通话进行中，请先挂断")
             if len(self._calls) >= self._max_concurrent_calls:
                 raise HTTPException(409, "当前并发通话数已达上限，请稍后再试")
+            if incoming.provider in {"asterisk", "freeswitch"}:
+                settings = self._voice_settings(settings)
             missing = missing_phone_fields(settings, incoming.provider, direction="inbound")
             if missing:
                 raise HTTPException(422, "请先配置：" + "、".join(missing))
@@ -333,8 +404,7 @@ class SessionManager:
         await asyncio.sleep(self._connection_timeout)
         async with self._lock:
             expired = (
-                self._calls.get(active.record.id) is active
-                and active.record.status == "connecting"
+                self._calls.get(active.record.id) is active and active.record.status == "connecting"
             )
             if expired:
                 active.error = "连接超时，请重新开始"

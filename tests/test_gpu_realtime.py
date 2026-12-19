@@ -11,6 +11,7 @@ import wave
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI
@@ -19,9 +20,14 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 from starlette.websockets import WebSocketDisconnect
 
 from experiments.openi_latency.realtime_service import GPUDriver, attach_realtime, local_services
-from llmautotel.models import AppSettings
-from llmautotel.remote_voice import remote_snapshot, remote_url
+from llmautotel.gender import GenderResult
+from llmautotel.knowledge import Brochure, ModelInfo, Offer
+from llmautotel.lead import LeadInfo
+from llmautotel.models import AppSettings, ConversationMode
+from llmautotel.remote_voice import RemoteVoiceSession, remote_snapshot, remote_url
+from llmautotel.seed_realtime import session_config
 from llmautotel.telephony.base import MediaCallbacks
+from llmautotel.voice import VoiceCallbacks
 
 
 def configuration() -> tuple[AppSettings, dict[str, Any]]:
@@ -50,6 +56,61 @@ def test_snapshot_removes_all_keys_and_telephony_and_prevents_relay_recursion() 
     assert snapshot["voice"]["pipeline"] == "local"
     assert remote_url(settings) == "wss://gpu.example/v1/realtime"
     assert AppSettings.model_validate(snapshot).consultation == settings.consultation
+
+
+@pytest.mark.parametrize("mode", ["sales", "consultation"])
+async def test_gpu_sends_the_same_instructions_as_seed_and_only_required_settings(
+    mode: ConversationMode,
+) -> None:
+    settings, _ = configuration()
+    settings.conversation.mode = mode
+    settings.voice.pipeline = "gpu"
+    settings.voice.playback_speed = 1.25
+    settings.voice.gender_service_url = "http://private-classifier.invalid"
+    settings.sales.instructions = "先问到店时间"
+    settings.consultation.instructions = "先解答问题"
+    settings.active_conversation.opening = "您好，欢迎咨询。"
+    settings.active_conversation.product_info = "周日营业"
+    settings.wecom.allowed_conversations = ["企微测试名单"]
+    settings.sop.nodes[0].script = "未发布的新文案"
+    settings.knowledge.store.dealer_name = "甲乙车行"
+    settings.knowledge.models = [ModelInfo(name="星光", guide_price="十八万")]
+    settings.knowledge.brochures = [Brochure(text="支持座椅加热")]
+    settings.knowledge.promotions = [Offer(name="过期优惠", valid_to="2000-01-01")]
+    settings.lead = LeadInfo(customer_info="周女士", phone="13800000001")
+    callbacks = VoiceCallbacks(AsyncMock(), AsyncMock(), AsyncMock(), on_gender=AsyncMock())
+    relay = RemoteVoiceSession(None, settings, callbacks)
+    send = AsyncMock()
+    relay.send = send
+
+    await relay._handle_gender(GenderResult("female", 0.95))
+    send.assert_not_awaited()
+    await relay.initialize(None)
+    await relay.initialize(None)
+    start, update = [call.args[0] for call in send.await_args_list]
+    assert update == {"type": "customer_gender", "gender": "female"}
+    assert start["type"] == "start"
+    seed = settings.model_copy(deep=True)
+    seed.voice.pipeline = "seed_realtime"
+    instructions = session_config(seed, relay.input_rate, relay.output_rate)["instructions"]
+    assert start["instructions"] == instructions
+    for fact in ("周日营业", "甲乙车行", "星光", "十八万", "支持座椅加热", "手动挂断"):
+        assert fact in instructions
+    assert ("周女士" in instructions) == (mode == "sales")
+    assert ("先问到店时间" in instructions) == (mode == "sales")
+    assert ("先解答问题" in instructions) == (mode == "consultation")
+    packet = json.dumps(start, ensure_ascii=False)
+    for private in (
+        "13800000001", "企微测试名单", "未发布的新文案", "过期优惠", "private-classifier",
+        "gpu.example", "telephony", "wecom", "api_key", "outbound", "gender_service_url",
+    ):
+        assert private not in packet
+    gpu = AppSettings.model_validate(start["settings"])
+    assert gpu.active_conversation.opening == seed.active_conversation.opening
+    assert gpu.knowledge.models == [ModelInfo(name="星光")]
+    assert gpu.voice.playback_speed == 1 and settings.voice.playback_speed == 1.25
+    assert not gpu.voice.gender_detection_enabled and settings.voice.gender_detection_enabled
+    assert not gpu.voice.ambient_noise_enabled and settings.voice.ambient_noise_enabled
 
 
 async def test_memory_services_preserve_real_llm_tools_and_wav_pcm() -> None:
@@ -211,11 +272,16 @@ def test_real_pipeline_opening_waits_for_playback_and_releases_slot() -> None:
     app = FastAPI()
     attach_realtime(app, cfg, Backend())
     with TestClient(app) as client:
-        for _ in range(2):
+        for with_instructions in (False, True):
             with client.websocket_connect(
                 "/v1/realtime", headers={"Authorization": "Bearer test-key"}
             ) as ws:
-                ws.send_json({"type": "start", "settings": remote_snapshot(settings)})
+                start = {"type": "start", "settings": remote_snapshot(settings)}
+                if with_instructions:
+                    start["instructions"] = session_config(settings, 16000, 24000)["instructions"]
+                ws.send_json(start)
+                if with_instructions:
+                    ws.send_json({"type": "customer_gender", "gender": "female"})
                 heard = False
                 while True:
                     packet = ws.receive()
@@ -239,9 +305,7 @@ async def test_server_relay_uses_output_queue_discards_stale_audio_and_forwards_
 
     from websockets.asyncio.server import serve
 
-    from llmautotel.remote_voice import RemoteVoiceSession
     from llmautotel.telephony.transport import PhoneTransport
-    from llmautotel.voice import VoiceCallbacks
 
     settings, _ = configuration()
     errors: list[str] = []

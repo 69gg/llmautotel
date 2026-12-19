@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { RTVIEventCallbacks } from '@pipecat-ai/client-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { api } from '../api';
 import { fixtureSettings } from './fixtures';
+import type { CallSummary } from '../types';
 
 const fake = vi.hoisted(() => ({ callbacks: null as RTVIEventCallbacks | null, stop: vi.fn(), disconnect: vi.fn(), enableMic: vi.fn() }));
 vi.mock('@pipecat-ai/small-webrtc-transport', () => ({ SmallWebRTCTransport: class {} }));
@@ -22,6 +23,7 @@ vi.mock('@pipecat-ai/client-js', () => ({
 }));
 
 beforeEach(() => {
+  vi.clearAllMocks();
   vi.spyOn(api, 'telephonyProviders').mockResolvedValue([]);
   vi.spyOn(api, 'inboundProviders').mockResolvedValue([]);
   vi.spyOn(api, 'activeCall').mockResolvedValue(null);
@@ -83,6 +85,82 @@ describe('工作台导航', () => {
     expect(fake.stop).toHaveBeenCalled();
     expect(fake.disconnect).toHaveBeenCalledTimes(1);
   });
+});
+
+it('仅对照当前账号已结束的浏览器试呼，自动换路且不影响下一通默认链路', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+  const user = userEvent.setup();
+  const settings = { ...fixtureSettings, voice: { ...fixtureSettings.voice, pipeline: 'seed_realtime' as const } };
+  const source: CallSummary = {
+    id: 'origin', started_at: '2026-11-15T10:00:00Z', ended_at: '2026-11-15T10:01:00Z',
+    status: 'ended', end_reason: 'user_hangup', account: 'demo', channel: 'browser',
+    message_count: 2, goal: settings.sales.goal, pipeline: 'seed_realtime',
+  };
+  const record = {
+    id: 'new', started_at: new Date().toISOString(), ended_at: null, status: 'active', end_reason: null,
+    settings: { ...settings, voice: { ...settings.voice, pipeline: 'gpu' as const } },
+    transcript: [], compare_with: source.id,
+  };
+  vi.spyOn(api, 'me').mockResolvedValue({ username: 'demo' });
+  vi.spyOn(api, 'settings').mockResolvedValue(settings);
+  vi.spyOn(api, 'calls').mockResolvedValue([
+    { ...source, id: 'phone', channel: 'telephone' },
+    { ...source, id: 'other', account: 'other' },
+    { ...source, id: 'active', ended_at: null, status: 'active' },
+    { ...source, id: 'local', pipeline: 'local' },
+    { ...source, id: 'incomplete', can_compare: false },
+    { ...source, can_compare: true, knowledge_date: '2026-11-15' },
+    { ...source, id: 'older', pipeline: 'gpu' },
+  ]);
+  const save = vi.spyOn(api, 'saveSettings');
+  const start = vi.spyOn(api, 'startCall').mockResolvedValue({
+    call: record, connection: { webrtcRequestParams: { endpoint: '/api/offer?call_id=new' }, iceConfig: { iceServers: [] } },
+  });
+  vi.spyOn(api, 'endCall').mockResolvedValue({ ...record, ended_at: new Date().toISOString(), status: 'ended' });
+  render(<App />);
+  await user.click(await screen.findByRole('button', { name: '语音通话' }));
+  const pipeline = await screen.findByLabelText('本次链路');
+  const comparison = screen.getByLabelText('对照通话');
+  await waitFor(() => expect(comparison).toBeEnabled());
+  expect(within(comparison).getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual(['', 'origin', 'older']);
+  await user.selectOptions(comparison, 'older');
+  expect(pipeline).toHaveValue('seed_realtime');
+  await user.selectOptions(comparison, 'origin');
+  expect(pipeline).toHaveValue('gpu');
+  expect(screen.getByText(/优惠按原通话的资料日期（2026-11-15）判断是否有效/)).toBeVisible();
+  expect(pipeline).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: '开始对照通话' }));
+  await screen.findByText('倾听中');
+  expect(start).toHaveBeenCalledWith({ pipeline: 'gpu', compare_with: 'origin' });
+  expect(screen.getByText('启智 OpenI 自部署 · 对照 #origin')).toBeInTheDocument();
+  expect(screen.queryByLabelText('本次链路')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '挂断通话' }));
+  expect(await screen.findByLabelText('本次链路')).toHaveValue('');
+  expect(screen.getByLabelText('对照通话')).toHaveValue('');
+  await user.click(screen.getByRole('button', { name: '再次通话' }));
+  await screen.findByText('倾听中');
+  expect(start).toHaveBeenLastCalledWith(undefined);
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: '挂断通话' }));
+  await screen.findByText('通话已结束');
+});
+
+it('模型 API 未配置时可单次选择启智，历史加载失败仍能正常开始', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+  const user = userEvent.setup();
+  vi.spyOn(api, 'me').mockResolvedValue({ username: 'demo' });
+  vi.spyOn(api, 'settings').mockResolvedValue(fixtureSettings);
+  vi.spyOn(api, 'calls').mockRejectedValue(new Error('读取失败'));
+  const start = vi.spyOn(api, 'startCall').mockRejectedValue(new Error('服务不可用'));
+  render(<App />);
+  await user.click(await screen.findByRole('button', { name: '语音通话' }));
+  const button = await screen.findByRole('button', { name: '开始通话' });
+  expect(button).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText('本次链路'), 'gpu');
+  expect(button).toBeEnabled();
+  await user.click(button);
+  await screen.findByRole('alert');
+  expect(start).toHaveBeenCalledWith({ pipeline: 'gpu' });
 });
 
 it('DeepSeek 语音不要求模型和音色，网页开始按钮可用', async () => {

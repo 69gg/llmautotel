@@ -28,7 +28,7 @@ from llmautotel.providers import (
 )
 from llmautotel.telephony.base import MediaCallbacks
 from llmautotel.telephony.transport import PhoneTransport
-from llmautotel.voice import VoiceCallbacks, VoiceSession
+from llmautotel.voice import VoiceCallbacks, VoiceSession, realtime_prompt
 
 try:
     from .hybrid_api import bridge
@@ -230,6 +230,16 @@ def attach_realtime(app: FastAPI, config: dict[str, Any], backend: Any) -> None:
                     raise ValueError("model_mismatch")
                 if settings.tts.voice != config["service_voice"] or settings.tts.instructions:
                     raise ValueError("unsupported_voice")
+                # 旧客户端发送完整业务配置，新客户端在业务端统一编译两条链路的指令。
+                instructions = event.get("instructions")
+                if instructions is None:
+                    instructions = realtime_prompt(settings)
+                elif not isinstance(instructions, str) or not instructions.strip():
+                    raise ValueError("invalid_instructions")
+                # 即使收到旧快照，媒体处理和性别分析仍只在业务端各执行一次。
+                settings.voice.playback_speed = 1.0
+                settings.voice.ambient_noise_enabled = False
+                settings.voice.gender_detection_enabled = False
 
                 def factory(callbacks: MediaCallbacks) -> GPUDriver:
                     nonlocal driver
@@ -269,6 +279,7 @@ def attach_realtime(app: FastAPI, config: dict[str, Any], backend: Any) -> None:
                     VoiceCallbacks(state, message, error, latency),
                     transport=transport,
                     services_factory=lambda current: local_services(current, backend),
+                    realtime_instructions=instructions,
                 )
 
                 async def run() -> str:
@@ -291,9 +302,15 @@ def attach_realtime(app: FastAPI, config: dict[str, Any], backend: Any) -> None:
                         import json
 
                         event = json.loads(packet["text"])
-                        if event.get("type") != "played":
+                        if event.get("type") == "played":
+                            driver.played(event)
+                        elif event.get("type") == "customer_gender":
+                            gender = event.get("gender")
+                            if gender not in ("male", "female"):
+                                raise ValueError("invalid_customer_gender")
+                            session.apply_customer_gender(gender)
+                        else:
                             raise ValueError("unexpected_event")
-                        driver.played(event)
             except (WebSocketDisconnect, RuntimeError):
                 pass
             except Exception:

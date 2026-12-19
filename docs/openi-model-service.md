@@ -1,5 +1,27 @@
 # OpenI 双后端语音服务
 
+## 双链路配置
+
+启智使用 `gpu`，火山使用 `seed_realtime`，两条链路都由业务服务器接入。独立 HTTP 编排仍叫 `local`。历史章节中的在线任务和域名只对应当时的部署。
+
+1. 在启智使用工作镜像、SenseVoiceSmall 和 Qwen3-1.7B 两份挂载。镜像含 Qwen3-TTS Base 0.6B 和参考音。启动文件为 `openi_start.py`，GPU 代码包需包含配套的 `realtime_service.py`、`requirements-realtime.lock` 和 `app_src/llmautotel`。启用 `serve_models` 和 `serve_realtime`，在私有部署配置中保存令牌散列。仅使用平台分配的正式推理入口。
+2. 在业务服务器的 `LLMAUTOTEL_DATA_DIR` 中创建仅服务用户可读写的 `openi.json`（0600）。`base_url` 填任务实际的 HTTPS 根地址加 `/v1`，`api_key` 填专属令牌。其余四个字段从同一任务的 `settings.run.json` 原样复制。格式示意见下方。火山继续使用原有环境变量。
+3. 从业务服务器核对 `/health` 返回 ready、模型目录需要鉴权、WebSocket 能播出开场并回答合成问题。保留 Seed 为默认，先在“语音通话”用“本次链路”试呼。新建任务后只更新这份文件，新通话重新读取。更换前留存上一份文件，切换失败时恢复。
+4. 企微、线索开场及托管电话网关使用原业务文本配置。不要把启智地址填进全局文本模型。仅当没有独立文件且原有三个接口共用一个根地址、文本模型有令牌时，才兼容旧版 GPU 设置。文件损坏或配置混用会直接报错，不自动换模型。
+
+```json
+{
+  "base_url": "https://inference.example.org/v1",
+  "api_key": "<部署专用令牌>",
+  "asr_model": "FunAudioLLM/SenseVoiceSmall",
+  "llm_model": "Qwen/Qwen3-1.7B",
+  "service_tts_model": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+  "service_voice": "reference"
+}
+```
+
+新版业务端和 GPU 端须配套升级。新版启动帧在 `instructions` 中传最终业务指令，另传开场、车型名和必需的语音参数。旧版 GPU 无法识别完整业务资料。详见[两条链路共享的内容](voice.md#启智和-seed-的共同输入)。
+
 ## 2026-11-18 启动失败定位与修正
 
 北京时间 06:49 停止已空转约 3.5 小时的任务 937535 后取得真实日志：Qwen3 依赖安装在下载 `onnxruntime==1.32.0` 时触发 uv 默认 30 秒网络读取超时并退出，尚未加载模型；平台 RUNNING 不代表应用进程存活。该包被上游 Qwen tokenizer 导入，保留锁定依赖，不凭大小删除。生产 ASR、TTS 和实时业务依赖准备现复用候选测试已使用的下载策略：uv 读取期限 600 秒、5 次重试、4 路并发，pip 同样覆盖较慢镜像下载；显式环境变量优先，继续使用配置的阿里云镜像及原依赖锁。此次修正针对启动可靠性，不计作逐轮推理加速。新增生产 ASR/TTS/实时依赖安装策略回归，完整后端 560 passed、3 skipped、62 warnings，Ruff 通过；本机未下载模型或推理。修正版任务 938351 已于北京时间 21:48:45 开始 RUNNING；截至 22:18，官方模型入口仍无法连接，模型进程及加载是否完成尚未验证，状态与未完成验证见下文。官方公网入口此前的 TCP 超时与这次安装失败是两项独立证据。

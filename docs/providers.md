@@ -1,5 +1,7 @@
 # 模型接入与协议边界
 
+火山 Seed-Realtime 通过服务端环境变量接入。启智自部署使用[独立配置](openi-model-service.md#双链路配置)的鉴权 WebSocket。两者支持[按通话切换与对照](api.md#浏览器对照试呼)。以下三接口参数适用于 `local` 模式。
+
 ASR、文本 LLM 和 TTS 使用各自独立的地址、模型、密钥和请求超时。
 ASR / TTS 可以分别选择 `openai` 兼容协议、`mimo` 或 `deepseek` 协议；不按地址或模型名猜测协议。旧配置默认继续使用 `openai`。DeepSeek 工具接口与限制见 [DeepSeek 语音接入](deepseek-audio.md)。
 API 地址填写服务商兼容接口的根地址，例如服务部署在 `/v1` 下时保留该路径；

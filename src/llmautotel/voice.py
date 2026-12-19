@@ -130,12 +130,14 @@ class FinalTranscriptUserTurnStopStrategy(SpeechTimeoutUserTurnStopStrategy):
 
 def sales_prompt(settings: AppSettings, *, auto_hangup: bool = True) -> str:
     """销售外呼提示词：由 prompts 模块按经销商 SOP 生成。"""
-    return sales_system_prompt(settings, auto_hangup=auto_hangup)
+    return sales_system_prompt(settings, auto_hangup=auto_hangup, today=settings._knowledge_date)
 
 
 def consultation_prompt(settings: AppSettings, *, auto_hangup: bool = True) -> str:
     """来电咨询提示词：答疑，不主动推销。"""
-    return consultation_system_prompt(settings, auto_hangup=auto_hangup)
+    return consultation_system_prompt(
+        settings, auto_hangup=auto_hangup, today=settings._knowledge_date
+    )
 
 
 def conversation_prompt(settings: AppSettings, *, auto_hangup: bool = True) -> str:
@@ -143,6 +145,14 @@ def conversation_prompt(settings: AppSettings, *, auto_hangup: bool = True) -> s
         sales_prompt(settings, auto_hangup=auto_hangup)
         if settings.conversation.mode == "sales"
         else consultation_prompt(settings, auto_hangup=auto_hangup)
+    )
+
+
+def realtime_prompt(settings: AppSettings) -> str:
+    """业务端为自部署与 Seed 编译同一份通话指令。"""
+    return (
+        conversation_prompt(settings, auto_hangup=False)
+        + "\n仅在资料中有明确价格依据时，才可以确认车型符合客户预算。"
     )
 
 
@@ -157,12 +167,14 @@ class VoiceSession:
         *,
         transport: BaseTransport | None = None,
         services_factory: Callable[[AppSettings], ProviderServices] | None = None,
+        realtime_instructions: str | None = None,
     ) -> None:
         self._connection = connection
         self._transport = transport
         self._services_factory = services_factory or create_services
         self._remote_runtime: RemoteVoiceSession | None = None
         self._settings = settings.model_copy(deep=True)
+        self._realtime_instructions = realtime_instructions
         self._callbacks = callbacks
         self._dialogue = DialogueManager(self._settings)
         self._worker: PipelineWorker | None = None
@@ -231,31 +243,37 @@ class VoiceSession:
         opening = self._settings.active_conversation.opening.strip()
         if opening:
             await self._worker.queue_frame(TTSSpeakFrame(text=opening, append_to_context=True))
-        else:
+        elif self._realtime_instructions is None:
             await self._worker.queue_frame(LLMRunFrame())
 
     async def _handle_gender(self, result: GenderResult) -> None:
         """首次性别识别完成：上报结果，并把性别作为系统信息发给下一轮模型请求。"""
-        if self._customer_gender:
+        if self._customer_gender or not gender_note(result.gender):
             return
-        self._customer_gender = result.gender
         if self._callbacks.on_gender is not None:
             await self._callbacks.on_gender(result.gender, result.confidence)
-        note = gender_note(result.gender)
-        if not note or self._conversation is None:
+        self.apply_customer_gender(result.gender)
+
+    def apply_customer_gender(self, gender: str) -> None:
+        """接收本机或中继的首个有效结果，不接收外部传入的提示词。"""
+        note = gender_note(gender)
+        if not note or self._customer_gender or self._reason is not None:
             return
-        try:
-            messages = list(self._conversation.context.get_messages())
-            insertion = len(messages)
-            for index in range(len(messages) - 1, -1, -1):
-                message = messages[index]
-                if isinstance(message, dict) and message.get("role") == "user":
-                    insertion = index
-                    break
-            messages.insert(insertion, {"role": "system", "content": note})
-            self._conversation.context.set_messages(messages)
-        except Exception:
-            pass
+        self._customer_gender = gender
+        if self._conversation is not None:
+            self._apply_gender_note()
+
+    def _apply_gender_note(self) -> None:
+        assert self._conversation is not None
+        context = self._conversation.context
+        messages = list(context.get_messages())
+        note = gender_note(self._customer_gender)
+        if self._realtime_instructions is not None and self._settings.conversation.mode == "sales":
+            note = self._dialogue.guidance() + "\n" + note
+        # 保留消息顺序，避免性别说明插进被打断的草稿和客户最新发言之间。
+        system = messages[0]
+        messages[0] = {**system, "content": f"{system['content']}\n{note}"}
+        context.set_messages(messages)
 
     async def _hang_up_after_goodbye(self) -> None:
         if self._reason is not None or self._worker is None:
@@ -300,30 +318,26 @@ class VoiceSession:
                     enabled=self._settings.voice.ambient_noise_enabled,
                     level=self._settings.voice.ambient_noise_level,
                 )
-            context = LLMContext(
-                [{"role": "system", "content": conversation_prompt(self._settings)}]
-            )
+            instructions = self._realtime_instructions or conversation_prompt(self._settings)
+            context = LLMContext([{"role": "system", "content": instructions}])
             conversation = InterruptedResponseContext(context)
             self._conversation = conversation
-            hangup = HangupController(
-                context,
-                conversation,
-                self._hang_up_after_goodbye,
-                mode=self._settings.conversation.mode,
-                sales_style=self._settings.sales.style,
-            )
-            context.set_tools(
-                ToolsSchema(
-                    standard_tools=[
-                        *hangup.tools().standard_tools,
-                        *(
-                            self._dialogue.tools()
-                            if self._settings.conversation.mode == "sales"
-                            else []
-                        ),
-                    ]
+            if self._customer_gender:
+                self._apply_gender_note()
+            # 自部署实时链路与 Seed 都由用户挂断，业务端统一根据已提交的转写建档。
+            hangup = None
+            if self._realtime_instructions is None:
+                hangup = HangupController(
+                    context,
+                    conversation,
+                    self._hang_up_after_goodbye,
+                    mode=self._settings.conversation.mode,
+                    sales_style=self._settings.sales.style,
                 )
-            )
+                tools = list(hangup.tools().standard_tools)
+                if self._settings.conversation.mode == "sales":
+                    tools.extend(self._dialogue.tools())
+                context.set_tools(ToolsSchema(standard_tools=tools))
             user, assistant = LLMContextAggregatorPair(
                 context,
                 user_params=LLMUserAggregatorParams(
@@ -370,7 +384,7 @@ class VoiceSession:
                 self._services.stt,
                 user,
             ]
-            if self._settings.conversation.mode == "sales":
+            if self._realtime_instructions is None and self._settings.conversation.mode == "sales":
                 # 先注入内部状态，再让上下文阶段插入"被打断草稿"背景，
                 # 保证背景消息紧邻最新用户发言（模型优先看到最新用户消息）。
                 pipeline_stages.append(DialogueGuidance(self._dialogue))
@@ -399,7 +413,7 @@ class VoiceSession:
                     *phone_ambient,
                     transport.output(),
                     conversation.output(),
-                    hangup,
+                    *([hangup] if hangup is not None else []),
                     assistant,
                 ]
             )

@@ -1,4 +1,4 @@
-"""服务器仅转发 PCM；原业务管线在常驻 GPU 上运行，不回退到旧模型。"""
+"""业务服务器编译通话指令、处理媒体，常驻 GPU 执行语音模型管线。"""
 
 from __future__ import annotations
 
@@ -28,10 +28,10 @@ from pipecat.workers.runner import WorkerRunner
 from websockets.asyncio.client import ClientConnection, connect
 
 from llmautotel.ambient import AmbientNoiseProcessor, attach_continuous_ambience
-from llmautotel.gender import GenderResult, GenderTap
+from llmautotel.gender import GenderResult, GenderTap, gender_note
 from llmautotel.models import AppSettings, TokenUsage, TurnLatency, parse_usage_payload
 from llmautotel.playback import SpeechPlaybackSpeed
-from llmautotel.voice import VoiceCallbacks
+from llmautotel.voice import VoiceCallbacks, realtime_prompt
 
 if TYPE_CHECKING:
     from pipecat.transports.smallwebrtc.connection import SmallWebRTCConnection
@@ -53,21 +53,30 @@ def remote_url(settings: AppSettings) -> str:
 
 
 def remote_snapshot(settings: AppSettings) -> dict[str, Any]:
-    """传产品资料和业务规则；所有模型密钥、线路凭据及号码不离开业务服务器。"""
+    """仅传 GPU 管线需要的参数。已发布的业务资料通过同帧 instructions 传递。"""
     result = settings.model_dump(
         mode="json",
-        exclude={
-            "asr": {"api_key"},
-            "llm": {"api_key"},
-            "tts": {"api_key"},
-            "telephony": True,
+        include={
+            "conversation": True,
+            settings.conversation.mode: {"opening"},
+            # 性别结果生效时，进度提取需要与业务服务器相同的车型名称。
+            "knowledge": {"models": {"__all__": {"name"}}},
+            "asr": {"model", "timeout_seconds"},
+            "llm": {"model", "timeout_seconds"},
+            "tts": {"model", "timeout_seconds", "voice", "sample_rate", "instructions"},
+            "voice": {
+                "vad_start_seconds",
+                "vad_stop_seconds",
+                "vad_confidence",
+                "response_chunking",
+                "first_clause_min_chars",
+                "response_target_ms",
+            },
         },
     )
-    result["voice"]["pipeline"] = "local"
-    # 变速只在业务服务器播放出口执行；兼容尚未升级的 GPU 配置格式。
-    result["voice"].pop("playback_speed", None)
-    result["voice"].pop("seed_realtime_voice", None)
-    result["voice"].pop("realtime", None)
+    result["voice"].update(
+        pipeline="local", ambient_noise_enabled=False, gender_detection_enabled=False
+    )
     return result
 
 
@@ -127,6 +136,7 @@ class RemoteVoiceSession:
         self.reason: str | None = None
         self.input = _RelayInput(self)
         self._gender_tap = GenderTap(self.settings.voice, self._handle_gender)
+        self._pending_gender = ""
         self._pending_in_audio_bytes = 0
         self._pending_out_audio_bytes = 0
 
@@ -207,8 +217,16 @@ class RemoteVoiceSession:
     async def initialize(self, source: Any) -> None:
         if self.initialized or self.reason is not None:
             return
-        await self.send({"type": "start", "settings": remote_snapshot(self.settings)})
+        await self.send(
+            {
+                "type": "start",
+                "settings": remote_snapshot(self.settings),
+                "instructions": realtime_prompt(self.settings),
+            }
+        )
         self.initialized = True
+        if self._pending_gender:
+            await self.apply_customer_gender(self._pending_gender)
 
     async def _handle_gender(self, result: GenderResult) -> None:
         if self.callbacks.on_gender is not None:
@@ -216,8 +234,14 @@ class RemoteVoiceSession:
         await self.apply_customer_gender(result.gender)
 
     async def apply_customer_gender(self, gender: str) -> None:
-        """把识别出的客户性别告知远端模型；不支持中途更新的线路保持原样。"""
-        return
+        """GPU 仅接收已通过业务端置信度检查的分类值。"""
+        if self.reason is not None or not gender_note(gender):
+            return
+        if not self.initialized:
+            self._pending_gender = gender
+            return
+        self._pending_gender = ""
+        await self.send({"type": "customer_gender", "gender": gender})
 
     async def fail(self, message: str) -> None:
         if self.reason is not None:

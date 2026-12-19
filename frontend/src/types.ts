@@ -72,7 +72,15 @@ export const cloudRealtimeLabels = {
   baidu_realtime: '百度端到端语音 Pro',
 } as const;
 export type CloudRealtimeProvider = keyof typeof cloudRealtimeLabels;
-export type VoicePipeline = 'local' | 'gpu' | 'seed_realtime' | CloudRealtimeProvider;
+export const comparisonPipelines = ['seed_realtime', 'gpu'] as const;
+export type ComparisonPipeline = typeof comparisonPipelines[number];
+export type VoicePipeline = 'local' | ComparisonPipeline | CloudRealtimeProvider;
+export const pipelineLabels: Record<VoicePipeline, string> = {
+  ...cloudRealtimeLabels,
+  local: '独立模型 API',
+  seed_realtime: '火山 Seed-Realtime',
+  gpu: '启智 OpenI 自部署',
+};
 export interface RealtimeModelSettings { model: string; voice: string }
 
 export const realtimeProviderLabels: Record<CloudRealtimeProvider, string> = cloudRealtimeLabels;
@@ -399,6 +407,8 @@ export interface TurnLatency {
 
 export interface CallRecord {
   id: string;
+  compare_with?: string | null;
+  knowledge_date?: string | null;
   started_at: string;
   ended_at: string | null;
   status: string;
@@ -417,6 +427,8 @@ export interface CallRecord {
 }
 
 export interface CallSummary extends Omit<CallRecord, 'settings' | 'transcript'> {
+  pipeline?: VoicePipeline;
+  can_compare?: boolean;
   goal: string;
   conversation_mode?: ConversationMode;
   message_count: number;
@@ -425,6 +437,11 @@ export interface CallSummary extends Omit<CallRecord, 'settings' | 'transcript'>
 export interface CallConnection {
   webrtcRequestParams: { endpoint: string };
   iceConfig: { iceServers: RTCIceServer[] };
+}
+
+export interface StartCallOptions {
+  pipeline?: ComparisonPipeline;
+  compare_with?: string;
 }
 
 export interface StartCallResult {
@@ -550,8 +567,8 @@ export function conversationConfigured(settings: Settings): boolean {
   return Boolean(activeConversation(settings).product_info.trim()) && (conversationMode(settings) !== 'sales' || Boolean(settings.sales.goal.trim()));
 }
 
-export function voiceModelsConfigured(settings: Settings): boolean {
-  if (settings.voice.pipeline === 'seed_realtime' || isCloudRealtime(settings.voice.pipeline)) return true;
+export function voiceModelsConfigured(settings: Settings, pipeline = settings.voice.pipeline): boolean {
+  if (pipeline && pipeline !== 'local') return true;
   const required = [settings.asr.base_url, settings.llm.base_url, settings.llm.model, settings.tts.base_url];
   if (settings.asr.protocol !== 'deepseek') required.push(settings.asr.model);
   if (settings.tts.protocol !== 'deepseek') required.push(settings.tts.model, settings.tts.voice);

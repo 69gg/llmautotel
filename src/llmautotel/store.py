@@ -336,6 +336,8 @@ class Store:
             return [
                 record.model_dump(mode="json", exclude={"transcript", "settings"})
                 | {
+                    "pipeline": record.settings.get("voice", {}).get("pipeline"),
+                    "can_compare": record.can_compare,
                     "goal": (
                         "产品咨询"
                         if record.settings.get("conversation", {}).get("mode") == "consultation"

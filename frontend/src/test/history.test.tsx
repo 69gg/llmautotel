@@ -28,6 +28,24 @@ function mockRecords() {
 async function ready() { await screen.findByText('价格是多少？'); }
 
 describe('本机文字历史', () => {
+  it('展示本通链路和对照来源，可以回看原通话的真实音色', async () => {
+    const user = userEvent.setup();
+    const gpu = { ...record, id: 'second', compare_with: record.id, settings: { ...fixtureSettings, voice: { ...fixtureSettings.voice, pipeline: 'gpu' as const } } };
+    const seed = { ...record, settings: { ...fixtureSettings, voice: { ...fixtureSettings.voice, pipeline: 'seed_realtime' as const, seed_realtime_voice: 'S_test' } } };
+    const mocks = mockRecords();
+    mocks.calls.mockResolvedValue([{ ...summary, id: gpu.id, compare_with: record.id, pipeline: 'gpu' }, { ...summary, pipeline: 'seed_realtime' }]);
+    mocks.detail.mockResolvedValueOnce(gpu).mockResolvedValueOnce(seed);
+    render(<HistoryPage />);
+    await ready();
+    const detail = within(screen.getByRole('region', { name: '记录详情' }));
+    expect(detail.getByText(/启智 OpenI 自部署/)).toBeInTheDocument();
+    await user.click(detail.getByRole('button', { name: /查看对照原通话.*火山 Seed-Realtime/ }));
+    expect(await detail.findByText('火山 Seed-Realtime')).toBeInTheDocument();
+    await user.click(detail.getByText('查看本次配置快照'));
+    expect(detail.getByText('S_test')).toBeVisible();
+    expect(detail.queryByText('TTS 模型')).not.toBeInTheDocument();
+  });
+
   it('电话记录显示来源、provider、被叫号码及电话结束原因', async () => {
     vi.spyOn(api, 'calls').mockResolvedValue([{ ...summary, channel: 'telephone', provider: 'asterisk', destination: '13800000000', end_reason: 'busy' }]);
     vi.spyOn(api, 'call').mockResolvedValue({ ...record, channel: 'telephone', provider: 'asterisk', destination: '13800000000', end_reason: 'busy' });

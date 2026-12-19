@@ -3,7 +3,7 @@ import { SmallWebRTCTransport } from '@pipecat-ai/small-webrtc-transport';
 import { NativeMediaManager } from './nativeMediaManager';
 import { createAudioMeter, type AudioMeter } from './audioMeter';
 import { api, ApiError } from './api';
-import type { CallConnection, CallRecord, EndReason, StartCallResult, TranscriptEntry, TurnLatency } from './types';
+import type { CallConnection, CallRecord, EndReason, StartCallOptions, StartCallResult, TranscriptEntry, TurnLatency } from './types';
 
 export type CallState = 'idle' | 'connecting' | 'listening' | 'recognizing' | 'thinking' | 'speaking' | 'ending' | 'ended';
 
@@ -30,7 +30,7 @@ export interface VoiceClient {
 
 export interface VoiceDependencies {
   createClient(callbacks: RTVIEventCallbacks): VoiceClient;
-  startCall(): Promise<StartCallResult>;
+  startCall(options?: StartCallOptions): Promise<StartCallResult>;
   endCall(id: string, reason: EndReason): Promise<CallRecord>;
 }
 
@@ -62,7 +62,7 @@ const defaultDependencies: VoiceDependencies = {
       },
     };
   },
-  startCall: () => api.startCall(),
+  startCall: options => api.startCall(options),
   endCall: (id, reason) => api.endCall(id, reason),
 };
 
@@ -140,7 +140,7 @@ export class VoiceCallController {
     }
   };
 
-  start = async () => {
+  start = async (options?: StartCallOptions) => {
     if (this.session) return;
     this.update({ ...initialSnapshot, state: 'connecting' });
     let session: Session;
@@ -203,7 +203,7 @@ export class VoiceCallController {
       if (!current()) { stopTracks(session); return; }
       await client.tracks().local.audio?.applyConstraints({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
       if (!current()) { stopTracks(session); return; }
-      session.creation = this.dependencies.startCall();
+      session.creation = this.dependencies.startCall(options);
       const result = await session.creation;
       session.id = result.call.id;
       if (!current()) { stopTracks(session); await session.finishing; return; }

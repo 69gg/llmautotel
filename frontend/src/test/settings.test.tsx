@@ -34,11 +34,11 @@ describe('配置中的密钥处理', () => {
 });
 
 describe('模型连接与音色配置', () => {
-  it('固定 Seed-Realtime 并可选择目录音色、自定义音色与语音节奏参数', async () => {
+  it('可切换到 Seed-Realtime 并调整目录音色与语音节奏', async () => {
     const user = userEvent.setup();
     const save = vi.spyOn(api, 'saveSettings').mockResolvedValue(fixtureSettings);
     render(<ModelsPage settings={fixtureSettings} onSave={vi.fn()} />);
-    expect(screen.getByRole('combobox', { name: '处理链路' })).toBeDisabled();
+    await user.selectOptions(screen.getByRole('combobox', { name: '处理链路' }), 'seed_realtime');
     await user.selectOptions(screen.getByLabelText('Seed-Realtime 音色'), 'zh_male_liufei_uranus_bigtts');
     await user.clear(screen.getByLabelText('播放语速'));
     await user.type(screen.getByLabelText('播放语速'), '1.15');
@@ -54,6 +54,43 @@ describe('模型连接与音色配置', () => {
       response_chunking: 'sentence',
       vad_stop_seconds: 0.25,
     });
+  });
+
+  it('启智和 Seed 来回切换保留音色、业务资料和文本模型，保存时不覆盖密钥', async () => {
+    const user = userEvent.setup();
+    const settings = {
+      ...fixtureSettings,
+      voice: { ...fixtureSettings.voice, pipeline: 'seed_realtime' as const, seed_realtime_voice: 'S_demo' },
+      llm: { ...fixtureSettings.llm, base_url: 'https://text.test/v1', model: 'text', api_key_set: true },
+    };
+    const save = vi.spyOn(api, 'saveSettings').mockImplementation(async body => ({ ...settings, voice: body.voice }));
+    render(<ModelsPage settings={settings} onSave={vi.fn()} />);
+    const pipeline = screen.getByRole('combobox', { name: '处理链路' });
+    for (const choice of ['gpu', 'seed_realtime']) {
+      await user.selectOptions(pipeline, choice);
+      await user.click(screen.getAllByRole('button', { name: '保存配置' })[0]);
+      const body = save.mock.calls.at(-1)![0];
+      expect(body.voice).toEqual({ ...settings.voice, pipeline: choice });
+      expect(body.llm).toMatchObject({ base_url: settings.llm.base_url, model: settings.llm.model });
+      expect(body.knowledge).toEqual(settings.knowledge);
+      expect(body.sop).toEqual(settings.sop);
+      for (const provider of [body.asr, body.llm, body.tts]) {
+        expect(provider).not.toHaveProperty('api_key');
+        expect(provider).not.toHaveProperty('api_key_set');
+      }
+    }
+  });
+
+  it.each(['local', 'qwen_realtime', 'gpu'] as const)('只调整语速会保留原有 %s 链路', async pipeline => {
+    const user = userEvent.setup();
+    const settings = { ...fixtureSettings, voice: { ...fixtureSettings.voice, pipeline } };
+    const save = vi.spyOn(api, 'saveSettings').mockResolvedValue(settings);
+    render(<ModelsPage settings={settings} onSave={vi.fn()} />);
+    expect(screen.getByRole('combobox', { name: '处理链路' })).toHaveValue(pipeline);
+    await user.clear(screen.getByLabelText('播放语速'));
+    await user.type(screen.getByLabelText('播放语速'), '1.1');
+    await user.click(screen.getAllByRole('button', { name: '保存配置' })[0]);
+    expect(save.mock.calls[0][0].voice).toMatchObject({ pipeline, playback_speed: 1.1 });
   });
 
   it('支持切换自定义音色 ID', async () => {
@@ -123,14 +160,15 @@ describe('实时链路配置校验', () => {
     expect(isRealtimePipeline(realtime.voice.pipeline)).toBe(true);
     expect(voiceModelsConfigured(realtime)).toBe(true);
     expect(voiceModelsConfigured(seed)).toBe(true);
+    expect(voiceModelsConfigured(fixtureSettings, 'gpu')).toBe(true);
     expect(voiceModelsConfigured(fixtureSettings)).toBe(false);
   });
 
-  it('ModelsPage 固定火山 Seed-Realtime 并展示目录音色', () => {
-    render(<ModelsPage settings={fixtureSettings} onSave={vi.fn()} />);
+  it('已保存 Seed-Realtime 时可选择启智，并展示火山目录音色', () => {
+    render(<ModelsPage settings={{ ...fixtureSettings, voice: { ...fixtureSettings.voice, pipeline: 'seed_realtime' } }} onSave={vi.fn()} />);
     const pipeline = screen.getByRole('combobox', { name: '处理链路' });
     expect(pipeline).toHaveValue('seed_realtime');
-    expect(within(pipeline).getAllByRole('option')).toHaveLength(1);
+    expect(within(pipeline).getByRole('option', { name: /启智 OpenI/ })).toHaveValue('gpu');
     const voice = screen.getByLabelText('Seed-Realtime 音色');
     expect(within(voice).getByRole('option', { name: /客服·暖阳女声/ })).toBeInTheDocument();
   });

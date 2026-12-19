@@ -1,4 +1,4 @@
-import type { AccountInfo, CallRecord, CallSummary, CustomerProfileOutput, EndReason, InboundProviderStatus, KnowledgeSettings, OutboundContact, Settings, SettingsUpdate, SopWorkbench, StartCallResult, TelephonyProvider, TelephonyProviderName, UsageSummary, WeComSimulateResult, WeComStatus } from './types';
+import type { AccountInfo, CallRecord, CallSummary, CustomerProfileOutput, EndReason, InboundProviderStatus, KnowledgeSettings, OutboundContact, Settings, SettingsUpdate, SopWorkbench, StartCallOptions, StartCallResult, TelephonyProvider, TelephonyProviderName, UsageSummary, WeComSimulateResult, WeComStatus } from './types';
 
 export class ApiError extends Error {
   constructor(message: string, public readonly status: number) {
@@ -41,7 +41,10 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(settings),
   }),
-  startCall: () => request<StartCallResult>('/api/calls', { method: 'POST' }),
+  startCall: (options?: StartCallOptions) => request<StartCallResult>('/api/calls', {
+    method: 'POST',
+    ...(options && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options) }),
+  }),
   endCall: (id: string, reason: EndReason = 'user_hangup') => request<CallRecord>(`/api/calls/${encodeURIComponent(id)}/end`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) }),
   activeCall: (signal?: AbortSignal) => request<CallRecord | null>('/api/calls/active', { signal }),
   telephonyProviders: (signal?: AbortSignal) => request<TelephonyProvider[]>('/api/telephony/providers', { signal }),

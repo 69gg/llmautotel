@@ -4,6 +4,22 @@ import { api, ApiError, request } from '../api';
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe('服务请求', () => {
+  it('默认通话不发送请求体，单次切换和对照只传选择的链路与原通话 ID', async () => {
+    const fetch = vi.fn().mockImplementation(async () => new Response('{}'));
+    vi.stubGlobal('fetch', fetch);
+    await api.startCall();
+    await api.startCall({ pipeline: 'gpu', compare_with: undefined });
+    await api.startCall({ pipeline: 'seed_realtime', compare_with: 'previous' });
+    for (const [url, init] of fetch.mock.calls) {
+      expect(url).toBe('/api/calls');
+      expect(init.method).toBe('POST');
+    }
+    expect(fetch.mock.calls[0][1]).not.toHaveProperty('body');
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ pipeline: 'gpu' });
+    expect(fetch.mock.calls[2][1].headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({ pipeline: 'seed_realtime', compare_with: 'previous' });
+  });
+
   it('接听监控查询正式状态接口并支持取消，不发送启用或拨号操作', async () => {
     const statuses = [{ provider: 'asterisk', state: 'disabled', error: null }];
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(statuses)));
