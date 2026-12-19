@@ -197,3 +197,15 @@ describe('实时链路配置校验', () => {
     expect(within(voice).getByRole('option', { name: /客服·暖阳女声/ })).toBeInTheDocument();
   });
 });
+
+it('销售场景提示词独立保存，保留已经发布的 SOP', async () => {
+  const user = userEvent.setup();
+  const settings = { ...fixtureSettings, sales: { ...fixtureSettings.sales, instructions: '现有流程' } };
+  const save = vi.spyOn(api, 'saveSettings').mockResolvedValue(settings);
+  render(<ConversationPage settings={settings} onSave={vi.fn()} />);
+  await user.type(screen.getByLabelText('听辨与打断'), '先确认车型');
+  await user.click(screen.getAllByRole('button', { name: '保存配置' })[0]);
+  expect(save.mock.calls[0][0].sales).toMatchObject({
+    instructions: '现有流程', phone_prompts: { listening: '先确认车型' },
+  });
+});

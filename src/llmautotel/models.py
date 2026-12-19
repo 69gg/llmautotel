@@ -18,6 +18,7 @@ from pydantic import (
 from llmautotel.knowledge import KnowledgeSettings
 from llmautotel.lead import LeadInfo
 from llmautotel.outbound import OutboundSettings
+from llmautotel.phone_prompts import PhonePrompts
 from llmautotel.sop import SopWorkbench, dealer_sop_graph
 from llmautotel.telephony.settings import TelephonySettings
 from llmautotel.wecom.settings import WeComSettings
@@ -31,6 +32,7 @@ SalesStyle = Literal["conversational", "direct"]
 
 
 class SalesSettings(StrictModel):
+    phone_prompts: PhonePrompts = Field(default_factory=PhonePrompts)
     style: SalesStyle = "conversational"
     goal: str = ""
     product_info: str = ""

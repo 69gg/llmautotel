@@ -198,7 +198,9 @@ def format_knowledge(knowledge: KnowledgeSettings | None, *, today: date | None 
 
     brochure_lines: list[str] = []
     for brochure in knowledge.brochures:
-        text = " ".join(brochure.text.split())
+        text = "\n".join(
+            " ".join(line.split()) for line in brochure.text.splitlines() if line.strip()
+        )
         if not text:
             continue
         clipped = text[:8000]

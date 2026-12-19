@@ -165,3 +165,16 @@ def test_prompt_includes_colloquial_particles_and_surname_addressing() -> None:
     sop_prompt = sales_system_prompt(settings)
     assert "询问姓氏与自然称呼" in sop_prompt
     assert "把示例中的‘先生/女士’换为具体称呼" in sop_prompt
+
+
+def test_phone_sections_override_only_selected_rule_and_preserve_sop() -> None:
+    settings = settings_with_knowledge()
+    settings.sales.instructions = "已经发布的流程"
+    original = settings.sales.phone_prompts
+    settings.sales.phone_prompts = type(original)(contact="", facts="车型报价先核对年款")
+    prompt = sales_system_prompt(settings, auto_hangup=False)
+    assert original.contact in prompt and original.facts not in prompt
+    assert "车型报价先核对年款" in prompt
+    assert prompt.count("已经发布的流程") == 1
+    assert "车型报价先核对年款" not in sales_system_prompt(settings, channel="wecom")
+    assert "车型报价先核对年款" not in consultation_system_prompt(settings)

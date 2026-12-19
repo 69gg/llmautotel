@@ -92,6 +92,7 @@ export function isCloudRealtime(pipeline: VoicePipeline | undefined): pipeline i
 export function isRealtimePipeline(value: Settings['voice']['pipeline']): value is CloudRealtimeProvider {
   return isCloudRealtime(value);
 }
+export type PhonePromptKey = 'listening' | 'contact' | 'needs' | 'facts' | 'objections';
 export interface ConversationConfig { product_info: string; instructions: string; opening: string }
 export interface TelephonyProviderSettings {
   enabled: boolean;
@@ -354,7 +355,7 @@ export interface UsageSummary {
 export interface Settings {
   conversation: { mode: ConversationMode };
   consultation: ConversationConfig;
-  sales: { style: 'conversational' | 'direct'; goal: string; product_info: string; instructions: string; opening: string };
+  sales: { phone_prompts?: Partial<Record<PhonePromptKey, string>>; style: 'conversational' | 'direct'; goal: string; product_info: string; instructions: string; opening: string };
   asr: ProviderSettings & { protocol: AudioProtocol; language: string };
   llm: ProviderSettings & { thinking: ThinkingMode | null; reasoning_effort: ReasoningEffort | null };
   tts: ProviderSettings & { protocol: AudioProtocol; voice: string; sample_rate: number; instructions: string; streaming_input: boolean };

@@ -135,7 +135,7 @@ _PHONE_RULES = (
     "2. 转写残缺、带省略号、方言或错字时，只复述已经出现的关键词并请客户确认；"
     "不要把没写出来的车型、配置或价格猜全，也不要声称自己听见了噪音或信号差。\n"
     "3. 客户连续沉默时做一次简短提醒；仍无回应则礼貌结束。\n"
-    "4. 客户在开车、开会或明确说不方便时，简短询问是否方便，"
+    "4. 驾驶时提醒安全并结束。开会或明确说不方便时，"
     "不方便就约定回拨时间或礼貌结束，不强行推销。\n"
     "5. 客户已经挂断后不再输出任何内容。\n"
 )
@@ -166,10 +166,10 @@ _WECHAT_CAPABILITY = (
 
 _EXCEPTIONS = (
     "【异常场景】\n"
-    "开车/开会：确认是否方便，不方便则约定回拨或结束。\n"
+    "开会时只约回访时间，驾驶时立刻收尾。\n"
     "听不清：转写不完整时只确认已经出现的词，不猜测，仍不清则请客户重复关键词或改由同事用文字沟通。\n"
     "沉默：一次简短提醒，仍无回应礼貌结束。\n"
-    "方言：尽量理解，无法理解时请客户重复或放慢。\n"
+    "方言：只核对不确定的关键词，不推断身份或籍贯。\n"
     "问其他品牌或竞品：正常回答能力范围内问题，不贬低竞品，再判断需求。\n"
     "问最低价：不虚构底价，说明需要结合配置和购车方式核算，引导微信或到店。\n"
     "投诉：停止推销，记录问题，转人工。\n"
@@ -811,7 +811,9 @@ def sales_system_prompt(
         return "\n\n".join(parts)
 
     knowledge = format_knowledge(settings.knowledge, today=today)
-    ending_rule = sales_hangup_policy(sales.style) if auto_hangup else _MANUAL_ENDING
+    ending_rule = sales_hangup_policy(sales.style) if auto_hangup else (
+        "客户可手动挂断。明确要求结束就只简短道别，播放和挂断由系统处理。"
+    )
     parts = [
         f"你是一名通过电话主动外呼的汽车销售顾问，服务于{dealer}。使用简体中文，"
         "自然、礼貌、简洁地交流。不要输出 Markdown、列表或舞台指示。\n",
@@ -888,6 +890,11 @@ def sales_system_prompt(
     if not dealer_sop and sales.instructions.strip():
         parts.append(f"补充话术要求：\n{sales.instructions}\n")
     parts.append(f"业务知识库（唯一事实来源）：\n{knowledge}\n")
+    parts.append(sales.phone_prompts.render())
+    parts.append(
+        "以上场景说明用于处理客户当前诉求，不能突破事实和合规限制。"
+        "只说本轮给客户听的话。已确认的信息直接承接，问题解决后再继续流程。"
+    )
     return "\n".join(parts)
 
 
