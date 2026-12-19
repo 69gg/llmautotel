@@ -318,3 +318,27 @@ async def test_seed_stops_model_sales_and_waits_for_goodbye_playback() -> None:
     await adapter.played("end", adapter.generation)
     assert adapter.reason == "ai_hangup"
     assert adapter.history[-1] == ("assistant", adapter.closing)
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+async def test_partial_refusal_holds_pcm_until_final_words(confirmed: bool) -> None:
+    adapter = session()
+    adapter.send = AsyncMock()
+    adapter.input.push_frame = AsyncMock()
+    adapter.push_tts_audio = AsyncMock()
+    await adapter.handle_event({"type": f"{ASR}.started", "item_id": "q"})
+    await adapter.handle_event({"type": f"{ASR}.delta", "item_id": "q", "delta": "我开车"})
+    await adapter.handle_event({"type": "response.created", "question_id": "q"})
+    await adapter.handle_event({"type": "response.output_audio.started", "question_id": "q"})
+    await adapter.handle_event({"type": "response.output_audio.delta", "delta": "AQI="})
+    adapter.push_tts_audio.assert_not_awaited()
+    assert not adapter.closing and not adapter.history
+    final = "我开车呢" if confirmed else "我开车去店里要多久"
+    await adapter.handle_event({"type": f"{ASR}.completed", "item_id": "q", "text": final})
+    if confirmed:
+        adapter.push_tts_audio.assert_not_awaited()
+        assert adapter.closing
+    else:
+        adapter.push_tts_audio.assert_awaited_once_with(b"\x01\x02", adapter.output_rate)
+        assert not adapter.closing
+    await adapter.stop()

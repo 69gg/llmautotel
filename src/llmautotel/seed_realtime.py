@@ -72,6 +72,8 @@ class SeedRealtimeSession(RemoteVoiceSession):
         self.text_at: float | None = None
         self.synthesis_at: float | None = None
         self.asr_item: str | None = None
+        self._pending_close = False
+        self._held_audio = bytearray()
         self.asr_started_at: float | None = None
         self.asr_completed_at: float | None = None
         self.history: list[tuple[str, str]] = []
@@ -225,6 +227,8 @@ class SeedRealtimeSession(RemoteVoiceSession):
             self.response_at = None
             self.text_at = None
             self.synthesis_at = None
+            self._pending_close = False
+            self._held_audio.clear()
             self.asr_item = None
             self.asr_started_at = None
             self.asr_completed_at = None
@@ -316,6 +320,8 @@ class SeedRealtimeSession(RemoteVoiceSession):
     async def interrupt(self) -> None:
         interrupted = self.audio_started or bool(self.pending_replies) or bool(self.reply_parts)
         self.generation += 1
+        self._pending_close = False
+        self._held_audio.clear()
         self.active_response = None
         self._response_active = False
         self.audio_response = None
@@ -406,6 +412,25 @@ class SeedRealtimeSession(RemoteVoiceSession):
             await self.callbacks.on_latency(entry)
         await self.emit({"type": "latency", "entry": entry.model_dump(mode="json")})
 
+    async def _play_pcm(self, audio: bytes, received_at: float) -> None:
+        if not audio:
+            return
+        first_pcm = not self.audio_started
+        if first_pcm:
+            self.audio_started = True
+            await self.state("speaking")
+            await self.input.push_frame(TTSStartedFrame())
+        await self.push_tts_audio(audio, self.output_rate)
+        if first_pcm:
+            await self.record_first_pcm(received_at)
+
+    async def _release_audio(self, received_at: float) -> None:
+        self._pending_close = False
+        if self._held_audio:
+            audio = bytes(self._held_audio)
+            self._held_audio.clear()
+            await self._play_pcm(audio, received_at)
+
     async def handle_event(self, event: dict[str, Any]) -> None:
         received_at = perf_counter()
         kind = event["type"]
@@ -417,7 +442,6 @@ class SeedRealtimeSession(RemoteVoiceSession):
                 if event.get("tts_type") != "chat_tts_text":
                     self.audio_response = None
                     return
-                self._clear_timer()
                 self.active_response = question
                 self.reply_parts = [self.closing]
             elif kind not in ("response.output_audio.delta", "response.output_audio.done"):
@@ -435,23 +459,44 @@ class SeedRealtimeSession(RemoteVoiceSession):
             if question is None or question == self.active_response or self.opening:
                 await self.interrupt()
         elif kind == f"{ASR}.started":
+            self._pending_close = False
+            self._held_audio.clear()
             self.asr_item = event.get("item_id")
             self.asr_started_at = received_at
             self.asr_completed_at = None
+        elif kind == f"{ASR}.delta":
+            # Seed 的 delta 是累计草稿，可能先于回复，也可能再次修正。
+            if (
+                self.settings.conversation.mode == "sales"
+                and self.asr_item
+                and self.asr_item == event.get("item_id")
+                and self.asr_completed_at is None
+                and not self._pending_close
+                and event.get("delta")
+            ):
+                lines = [line for role, line in self.history if role == "user"]
+                lines.append(event.get("delta") or "")
+                self._pending_close = bool(sales_closing(lines, self.settings.knowledge.store))
         elif kind == f"{ASR}.completed":
             item = event.get("item_id")
+            text = event.get("transcript") or event.get("text") or ""
+            if item and self.asr_item and self.asr_item != item and self.asr_started_at is not None:
+                # 保留迟到的字幕和禁呼意愿，不能用它覆盖正在识别的新发言。
+                await self.message("user", text)
+                return
             if item and self.asr_item == item and self.asr_completed_at is not None:
                 return
             if item and item != self.asr_item:
                 self.asr_item = item
                 self.asr_started_at = None
             self.asr_completed_at = received_at
-            text = event.get("transcript") or event.get("text") or ""
             await self.message("user", text)
             if text.strip() and self.settings.conversation.mode == "sales":
                 lines = [line for role, line in self.history if role == "user"]
                 if closing := sales_closing(lines, self.settings.knowledge.store):
                     await self._close_sale(closing)
+                    return
+            await self._release_audio(received_at)
         elif kind == "response.output_audio.started":
             if self.opening and event.get("tts_type") == "chat_tts_text":
                 # 固定开场的合成事件使用自己的 question_id。
@@ -468,15 +513,15 @@ class SeedRealtimeSession(RemoteVoiceSession):
             if self.audio_response is None or question not in (None, self.audio_response):
                 return
             audio = base64.b64decode(event.get("delta") or event["audio"], validate=True)
-            if audio:
-                first_pcm = not self.audio_started
-                if first_pcm:
-                    self.audio_started = True
-                    await self.state("speaking")
-                    await self.input.push_frame(TTSStartedFrame())
-                await self.push_tts_audio(audio, self.output_rate)
-                if first_pcm:
-                    await self.record_first_pcm(received_at)
+            if self._pending_close and self.audio_response == self.asr_item:
+                self._held_audio.extend(audio)
+                # 最终字幕缺失时，最多暂存一个首音目标时长。草稿不能单独触发禁呼。
+                if len(self._held_audio) * 1000 >= (
+                    self.output_rate * 2 * self.settings.voice.response_target_ms
+                ):
+                    await self._release_audio(received_at)
+            else:
+                await self._play_pcm(audio, received_at)
         elif kind.startswith("response.output_"):
             if not self.active_response or question != self.active_response:
                 return
@@ -490,8 +535,10 @@ class SeedRealtimeSession(RemoteVoiceSession):
                 if self.text_at is None and event["text"].strip():
                     self.text_at = received_at
             elif kind == "response.output_audio.done":
+                await self._release_audio(received_at)
                 self.audio_response = None
                 if self.audio_started:
+                    self._clear_timer()
                     marker = self.active_response
                     self.pending_replies[marker] = "".join(self.reply_parts) or self.opening
                     self.opening = ""
