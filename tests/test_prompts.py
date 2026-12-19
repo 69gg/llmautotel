@@ -189,6 +189,7 @@ def test_phone_sections_override_only_selected_rule_and_preserve_sop() -> None:
     settings.sales.phone_prompts = type(original)(contact="", facts="车型报价先核对年款")
     prompt = sales_system_prompt(settings, auto_hangup=False)
     assert original.contact in prompt and original.facts not in prompt
+    assert "驾驶资格优先于试驾邀约" in prompt
     assert "车型报价先核对年款" in prompt
     assert prompt.count("已经发布的流程") == 1
     assert "车型报价先核对年款" not in sales_system_prompt(settings, channel="wecom")
