@@ -3,17 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import json
 import logging
-import os
-import queue
 import secrets
 import socket
-import subprocess
-import sys
-import threading
 import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, closing
@@ -22,115 +16,15 @@ from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
+if __package__:
+    from .vox_worker import VoxProcess, prepare_vox_weights
+else:
+    from vox_worker import VoxProcess, prepare_vox_weights
+
 if TYPE_CHECKING:
     from llmautotel.models import AppSettings
 
 ROOT = Path(__file__).resolve().parent
-
-
-def vox_worker(config: dict[str, Any]) -> None:
-    from tts_candidates import CandidatePCM
-
-    model = CandidatePCM(
-        "voxcpm15",
-        {
-            "model_path": config["vox_model_directory"],
-            "reference_audio": str(ROOT / config["reference_member"]),
-            "reference_text": config["reference_text"],
-            "optimize": True,
-            "inference_timesteps": config["vox_inference_timesteps"],
-        },
-    )
-    tts = model.model.tts_model
-    targets = (
-        tts.base_lm.forward_step, tts.residual_lm.forward_step,
-        tts.feat_encoder, tts.feat_decoder.estimator,
-    )
-    if not all(
-        hasattr(target, "_torchdynamo_orig_callable") or hasattr(target, "_orig_mod")
-        for target in targets
-    ):
-        raise RuntimeError("voxcpm_compile_not_enabled")
-    print("VOX:ready", flush=True)
-    logged_error = False
-    for line in sys.stdin:
-        request = json.loads(line)
-        try:
-            for pcm in model.generate(request["text"]):
-                print("VOX:pcm:" + base64.b64encode(pcm).decode(), flush=True)
-            print("VOX:done", flush=True)
-        except Exception as exc:
-            if not logged_error:
-                logging.exception("VoxCPM speech generation failed")
-                logged_error = True
-            print("VOX:error:" + type(exc).__name__, flush=True)
-
-
-class VoxProcess:
-    def __init__(self, config: dict[str, Any]) -> None:
-        self.events: queue.Queue[str | None] = queue.Queue()
-        self.receive_timeout = config["vox_segment_timeout_seconds"]
-        self.process = subprocess.Popen(
-            [str(Path(config["vox_worker_environment"]) / "bin/python"), "-u", __file__, "vox"],
-            cwd=ROOT,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            text=True,
-        )
-        threading.Thread(target=self.read_stdout, daemon=True).start()
-        try:
-            if self.receive(config["vox_start_timeout_seconds"]) != "ready":
-                raise RuntimeError("voxcpm_start_failed")
-        except BaseException:
-            self.close()
-            raise
-
-    def read_stdout(self) -> None:
-        assert self.process.stdout is not None
-        for line in self.process.stdout:
-            if line.startswith("VOX:"):
-                self.events.put(line.removeprefix("VOX:").strip())
-            else:
-                print(line.rstrip(), flush=True)
-        self.events.put(None)
-
-    def receive(self, timeout: float) -> str:
-        try:
-            event = self.events.get(timeout=max(0.0, timeout))
-        except queue.Empty:
-            self.close()
-            raise TimeoutError("voxcpm_receive_timeout") from None
-        if event is None:
-            raise RuntimeError("voxcpm_process_exited")
-        return event
-
-    def speech(self, text: str) -> Iterator[bytes]:
-        assert self.process.stdin is not None
-        self.process.stdin.write(json.dumps({"text": text}) + "\n")
-        self.process.stdin.flush()
-        deadline = time.monotonic() + self.receive_timeout
-        event = ""
-        try:
-            while (event := self.receive(deadline - time.monotonic())).startswith("pcm:"):
-                yield base64.b64decode(event.removeprefix("pcm:"), validate=True)
-            if event != "done":
-                raise RuntimeError(event)
-        finally:
-            # ModelAPI holds the TTS lock until this generator leaves.
-            while event.startswith("pcm:"):
-                event = self.receive(deadline - time.monotonic())
-
-    def close(self) -> None:
-        if self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
-        if self.process.stdin is not None:
-            self.process.stdin.close()
-        # The reader owns stdout until EOF.
 
 
 def history_messages(config: dict[str, Any], pairs: int) -> list[dict[str, str]]:
@@ -159,7 +53,9 @@ class MeasuredBackend:
             self.trace["asr_request_ms"] = elapsed(started)
             yield word
 
-    def chat(self, body: dict[str, Any], stop: Any) -> Iterator[dict[str, Any]]:
+    def chat(
+        self, body: dict[str, Any], stop: Any, instructions: str | None = None
+    ) -> Iterator[dict[str, Any]]:
         messages = body["messages"]
         # Keep the production system prompt and latest ASR transcript in place.
         body = body | {"messages": [*messages[:-1], *self.history, messages[-1]]}
@@ -167,7 +63,7 @@ class MeasuredBackend:
         started = time.perf_counter()
         self.trace["llm_started"] = started
         text: list[str] = []
-        for delta in self.base.chat(body, stop):
+        for delta in self.base.chat(body, stop, instructions):
             if piece := delta.get("content"):
                 if not text:
                     self.trace["llm_first_text_ms"] = elapsed(started)
@@ -260,27 +156,6 @@ def emit(output: TextIO, kind: str, data: dict[str, Any]) -> None:
     print("CONTEXT_BENCHMARK:" + line, flush=True)
     output.write(line + "\n")
     output.flush()
-
-
-def prepare_vox_weights(config: dict[str, Any], bench: dict[str, Any]) -> None:
-    print("CONTEXT_PHASE:downloading_vox_weights", flush=True)
-    subprocess.run(
-        [
-            str(Path(bench["vox_worker_environment"]) / "bin/python"), "-u", "-c",
-            "import sys; from modelscope import snapshot_download; "
-            "snapshot_download(sys.argv[1], revision=sys.argv[3], local_dir=sys.argv[2])",
-            bench["vox_repository"], bench["vox_model_directory"], bench["vox_revision"],
-        ],
-        check=True,
-        timeout=config["asset_prepare_timeout_seconds"],
-        env=os.environ | {
-            "HF_HUB_OFFLINE": "0", "HF_HUB_DOWNLOAD_TIMEOUT": "600", "HF_HUB_ETAG_TIMEOUT": "120",
-        },
-    )
-    weights = Path(bench["vox_model_directory"]) / "model.safetensors"
-    with weights.open("rb") as model:
-        if hashlib.file_digest(model, "sha256").hexdigest() != bench["vox_weights_sha256"]:
-            raise RuntimeError("voxcpm_weights_do_not_match_manifest")
 
 
 @asynccontextmanager
@@ -452,9 +327,6 @@ async def run(config: dict[str, Any], bench: dict[str, Any], output: TextIO) -> 
 
 def main() -> None:
     bench = json.loads((ROOT / "settings.context-benchmark.json").read_text())
-    if sys.argv[1:] == ["vox"]:
-        vox_worker(bench)
-        return
     from loguru import logger
 
     logger.remove()

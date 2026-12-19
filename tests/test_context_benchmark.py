@@ -53,7 +53,7 @@ def test_context_history_preserves_alternating_roles_and_current_question_is_sep
 def test_cancelled_vox_segment_drains_pcm_before_next_request() -> None:
     worker = VoxProcess.__new__(VoxProcess)
     stdin = io.StringIO()
-    worker.process = SimpleNamespace(stdin=stdin)
+    worker.process = SimpleNamespace(stdin=stdin, poll=lambda: None)
     worker.events = queue.Queue()
     worker.receive_timeout = 0.1
     for item in ("pcm:AAA=", "pcm:AQA=", "done", "pcm:AgA=", "done"):
@@ -62,7 +62,9 @@ def test_cancelled_vox_segment_drains_pcm_before_next_request() -> None:
     assert next(previous) == b"\0\0"
     previous.close()
     assert list(worker.speech("new")) == [b"\2\0"]
-    assert stdin.getvalue().count("\n") == 2
+    assert [json.loads(line) for line in stdin.getvalue().splitlines()] == [
+        {"text": "previous"}, {"cancel": True}, {"text": "new"}
+    ]
 
 
 def test_vox_component_serializes_requests_to_existing_worker(
