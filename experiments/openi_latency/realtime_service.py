@@ -6,10 +6,13 @@ import asyncio
 import hashlib
 import hmac
 import io
+import json
+import re
 import struct
 import uuid
 import wave
 from collections.abc import AsyncGenerator, AsyncIterator
+from pathlib import Path
 from typing import Any, cast
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -19,6 +22,7 @@ from openai.types.chat import ChatCompletionChunk
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.utils.types import assert_given
 
+from llmautotel.dialogue import ELEMENT_LABELS, DialogueManager
 from llmautotel.models import AppSettings
 from llmautotel.providers import (
     CompatibleLLMService,
@@ -37,6 +41,66 @@ try:
 except ImportError:
     from browser_site import BrowserLink, attach_browser
     from hybrid_api import bridge
+
+
+SALES_TERMS = json.loads(Path(__file__).with_name("sales_terms.json").read_text())
+
+
+def listening_hint(lines: list[str]) -> str:
+    """保留原始转写，只在同一话题内提示同音候选和待确认的数字。"""
+    if not lines:
+        return ""
+    context = "".join(lines[-2:])
+    latest = lines[-1]
+    candidates = [
+        f"{heard}可能指{term}"
+        for group in SALES_TERMS
+        if any(word in context for word in group["context"])
+        for heard, term in group["terms"].items()
+        if heard in latest
+    ]
+    if candidates:
+        return (
+            "识别待核对：" + "、".join(candidates) + "。先简短确认，未确认前不据此报价或判断库存。"
+        )
+    if ("续航" in context and re.search(r"(?<!\d)\d{4,}(?!\d)", latest)) or re.fullmatch(
+        r"\d{2,}年[吧啊左右。！ ]*", latest
+    ):
+        return "数字可能连读。先确认是一个数还是范围和单位，不自行拆分、换算或承诺。"
+    return ""
+
+
+def sales_messages(messages: list[dict[str, Any]], settings: AppSettings) -> list[dict[str, Any]]:
+    """只改本轮推理副本。聚合系统说明，避免给对话模板插入中途的系统角色。"""
+    dialogue = DialogueManager(settings)
+    system: list[str] = []
+    turns: list[dict[str, Any]] = []
+    lines: list[str] = []
+    for message in messages:
+        role, text = message.get("role"), message.get("content")
+        if role == "system" and isinstance(text, str):
+            system.append(text)
+            continue
+        turns.append(message)
+        if role in {"assistant", "user"} and isinstance(text, str):
+            dialogue.observe(role, text)
+            if role == "user":
+                lines.append(text)
+    confirmed = [
+        f"{label}={value}"
+        for key, label in ELEMENT_LABELS.items()
+        if (value := dialogue.profile.confirmed_value(key))
+    ]
+    if confirmed:
+        system.append(
+            "之前提到过的内容（有更正以最新一句为准，不重复盘问）：" + "、".join(confirmed)
+        )
+    if dialogue.wechat_asked or dialogue.wechat_declined:
+        system.append("已提过微信，不再主动邀约加微信。")
+    if hint := listening_hint(lines):
+        system.append(hint)
+    system.append("先回答最新问题，不复读上一轮。只输出本次要说的短句。")
+    return [{"role": "system", "content": "\n".join(system)}, *turns]
 
 
 class LocalStream:
@@ -90,6 +154,8 @@ def local_services(settings: AppSettings, backend: Any) -> ProviderServices:
                     if m.get("role") == "user" and isinstance(m.get("content"), str)
                 ]
                 self.closing = sales_closing(lines, settings.knowledge.store)
+                if not self.closing:
+                    body["messages"] = sales_messages(body["messages"], settings)
 
             async def responses() -> AsyncIterator[dict[str, Any]]:
                 if self.closing:
@@ -334,8 +400,6 @@ def attach_realtime(app: FastAPI, config: dict[str, Any], backend: Any) -> None:
                             raise ValueError("invalid_audio_packet")
                         await driver.callbacks.on_audio(audio, driver.input_sample_rate)
                     elif packet.get("text") is not None:
-                        import json
-
                         event = json.loads(packet["text"])
                         if event.get("type") == "played":
                             driver.played(event)
@@ -365,4 +429,4 @@ def attach_realtime(app: FastAPI, config: dict[str, Any], backend: Any) -> None:
                     await asyncio.gather(task, return_exceptions=True)
 
     if primary := config.get("browser_primary_url"):
-        attach_browser(app, primary, authorized, serve)
+        attach_browser(app, primary, authorized, serve, config["llm_model"])

@@ -471,3 +471,25 @@ async def test_local_llm_closes_repeated_refusal_without_calling_model() -> None
         await stream.close()
     finally:
         await services.aclose()
+
+
+def test_asr_context_keeps_original_and_does_not_invent_numbers() -> None:
+    from experiments.openi_latency.realtime_service import listening_hint, sales_messages
+
+    assert not listening_hint(["我住山西。"])
+    assert not listening_hint(["我们拿了金牌。"])
+    assert "京牌" in listening_hint(["北京买车能上金牌吗"])
+    assert "连读" in listening_hint(["续航五百公里", "人家都7800了"])
+    settings, _ = configuration()
+    settings.conversation.mode = "sales"
+    history = [
+        {"role": "system", "content": "本次通话指令"},
+        {"role": "user", "content": "三系还是五系"},
+        {"role": "system", "content": "被打断的内容"},
+        {"role": "user", "content": "山西。"},
+    ]
+    projected = sales_messages(history, settings)
+    assert [m["role"] for m in projected] == ["system", "user", "user"]
+    assert "山西可能指三系" in projected[0]["content"]
+    assert projected[-1]["content"] == "山西。"
+    assert history[0]["content"] == "本次通话指令"

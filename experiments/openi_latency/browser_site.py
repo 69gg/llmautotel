@@ -57,6 +57,7 @@ def attach_browser(
     primary: str,
     authorized: Callable[[WebSocket], bool],
     serve: Callable[[WebSocket, BrowserLink, dict[str, Any]], Awaitable[None]],
+    llm_model: str,
 ) -> None:
     pending: dict[str, BrowserLink] = {}
 
@@ -128,6 +129,6 @@ def attach_browser(
 
     @app.get("/ui/site.json")
     async def site() -> dict[str, str]:
-        return {"primary": primary}
+        return {"primary": primary, "llm": llm_model.rsplit("/", 1)[-1]}
 
     app.mount("/ui", StaticFiles(directory=Path(__file__).with_name("browser_dist"), html=True))

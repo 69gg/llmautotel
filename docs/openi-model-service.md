@@ -2,7 +2,7 @@
 
 ## GPU 直连页面
 
-分站模式在同一启智推理进程提供 `/ui/` 和 `/ui/voice`。在 `frontend` 下执行 `pnpm run build:openi`，把 `openi/dist` 的内容放入 GPU 私库的 `browser_dist`，同步 `browser_site.py`、`hybrid_api.py`、`realtime_service.py` 和相应的 `app_src/llmautotel` 模块。只在私有 `settings.run.json` 设置 `browser_primary_url` 为 Seed 主站 HTTPS 地址。启用后旧的 `/v1/realtime` 转发接口关闭，模型 HTTP 接口仍需鉴权。
+分站模式在同一启智推理进程提供 `/ui/` 和 `/ui/voice`。在 `frontend` 下执行 `pnpm run build:openi`，把 `openi/dist` 的内容放入 GPU 私库的 `browser_dist`，同步 `sales_terms.json`、`browser_site.py`、`hybrid_api.py`、`realtime_service.py` 和相应的 `app_src/llmautotel` 模块。只在私有 `settings.run.json` 设置 `browser_primary_url` 为 Seed 主站 HTTPS 地址。启用后旧的 `/v1/realtime` 转发接口关闭，模型 HTTP 接口仍需鉴权。
 
 主站通过带鉴权的 `/v1/browser` 获取一次性入口，绑定当次启智域名。用户须在三分钟内开始通话。网页通过地址片段接收凭证并马上清除，直接访问公开页面只能经主站登录。服务端令牌、原始业务配置和客户号码不进入页面。浏览器直传 16 kHz PCM，直接接收 24 kHz PCM，按播放完成信号提交文字。语速和底噪在 GPU 处理。主站传入初始指令，保存转写和计时。启用语音分类时，GPU 异步提交短片段给主站的原分类服务。
 
@@ -14,9 +14,9 @@
 
 启智使用 `gpu`，火山使用 `seed_realtime`，两条链路都由业务服务器接入。独立 HTTP 编排仍叫 `local`。历史章节中的在线任务和域名只对应当时的部署。
 
-1. 在启智使用工作镜像、SenseVoiceSmall 和 Qwen3-1.7B 两份挂载。镜像含 Qwen3-TTS Base 0.6B 和参考音。启动文件为 `openi_start.py`，GPU 代码包需包含配套的 `realtime_service.py`、`requirements-realtime.lock` 和 `app_src/llmautotel`。启用 `serve_models` 和 `serve_realtime`，在私有部署配置中保存令牌散列。仅使用平台分配的正式推理入口。
+1. 在启智使用工作镜像、SenseVoiceSmall 和 Qwen3.5-4B 两份挂载。镜像含 Qwen3-TTS Base 0.6B 和参考音。启动文件为 `openi_start.py`，GPU 代码包需包含配套的 `realtime_service.py`、`requirements-realtime.lock` 和 `app_src/llmautotel`。启用 `serve_models` 和 `serve_realtime`，在私有部署配置中保存令牌散列。仅使用平台分配的正式推理入口。
 2. 在业务服务器的 `LLMAUTOTEL_DATA_DIR` 中创建仅服务用户可读写的 `openi.json`（0600）。`base_url` 填任务实际的 HTTPS 根地址加 `/v1`，`api_key` 填专属令牌。其余四个字段从同一任务的 `settings.run.json` 原样复制。格式示意见下方。火山继续使用原有环境变量。
-3. 从业务服务器核对 `/health` 返回 ready、模型目录需要鉴权、WebSocket 能播出开场并回答合成问题。保留 Seed 为默认，先在“语音通话”用“本次链路”试呼。新建任务后只更新这份文件，新通话重新读取。更换前留存上一份文件，切换失败时恢复。
+3. 从业务服务器核对 `/health` 返回 ready、模型目录需要鉴权、WebSocket 能播出开场并回答合成问题。保留 Seed 为默认，在分站模式从“启智 GPU 直连”发起试呼。新建任务后只更新这份文件，新通话重新读取。更换前留存上一份文件，切换失败时恢复。
 4. 企微、线索开场及托管电话网关使用原业务文本配置。不要把启智地址填进全局文本模型。仅当没有独立文件且原有三个接口共用一个根地址、文本模型有令牌时，才兼容旧版 GPU 设置。文件损坏或配置混用会直接报错，不自动换模型。
 
 ```json
@@ -24,13 +24,13 @@
   "base_url": "https://inference.example.org/v1",
   "api_key": "<部署专用令牌>",
   "asr_model": "FunAudioLLM/SenseVoiceSmall",
-  "llm_model": "Qwen/Qwen3-1.7B",
+  "llm_model": "Qwen/Qwen3.5-4B",
   "service_tts_model": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
   "service_voice": "reference"
 }
 ```
 
-新版业务端和 GPU 端须配套升级。新版启动帧在 `instructions` 中传最终业务指令，另传开场、车型名和必需的语音参数。旧版 GPU 无法识别完整业务资料。详见[两条链路共享的内容](voice.md#启智和-seed-的共同输入)。
+新版业务端和 GPU 端须配套升级。新版启动帧在 `instructions` 中传最终业务指令，另传开场、车型名、门店名称和电话以及必需的语音参数。旧版 GPU 无法识别完整业务资料。详见[两条链路共享的内容](voice.md#启智和-seed-的共同输入)。
 
 ## 2026-11-18 启动失败定位与修正
 
@@ -40,13 +40,13 @@
 
 > 2026-11-18 当前状态：业务后端 `4023485` 的独立环境已核对全部 29 个安装源码，认证 HTTPS 已验证。替代正式任务 [938351 / voice-qwen3-20261118r2](https://openi.pcl.ac.cn/cloudbrains/detail/938351) 使用 GPU 私库 `9468f82`、A10040GB 与 Qwen3-TTS graph4，于北京时间 21:48:45 开始 RUNNING；22:17 复查仍在运行，排队已结束。官方入口为 `https://f8cb3488e32a490a.mlunotebook.openi.org.cn`，但业务服务器对三个入口 IP 的 TCP 443 均 3 秒超时，同机 OpenI 主站 TCP 443 为 42.1ms；本机绕过 TUN 的物理直连对照也失败。平台日志和日志下载均只返回“运行结束后再查看”，官方调试入口同样不可达，因此尚未确认模型进程存活或加载完成，不能把连接超时计入模型推理延迟。三组模型地址仍指向已停止的旧任务，语音服务未恢复，配置切换与新端到端验收尚未完成。正式 GPU 保持运行，实验任务均已结束；服务器一次性接续仍在等待 ready，先通过健康、鉴权、有效 PCM 等预检后才切换。 详见[部署与网络证据](server-deployment.md#2026-11-18-正式任务运行后入口复查)；历史 ready 和延迟数据不能证明当前可用。
 
-当前架构由两个后端组成：自有服务器负责网页、WebRTC／电话入口、音频转发、输出播放和历史；OpenI GPU 常驻 SenseVoiceSmall、Qwen3-1.7B、Qwen3-TTS Base0.6B，并运行完整语音业务管线。两端通过一条鉴权 WebSocket 传输音频、状态和播放确认。`voice.pipeline=gpu` 启用新版，`local` 保留原服务器调用三个独立 HTTP API 的兼容方式。持续服务不自动停止 GPU。
+当前架构由两个后端组成：自有服务器负责网页、WebRTC／电话入口、音频转发、输出播放和历史；OpenI GPU 常驻 SenseVoiceSmall、Qwen3.5-4B、Qwen3-TTS Base0.6B，并运行完整语音业务管线。两端通过一条鉴权 WebSocket 传输音频、状态和播放确认。`voice.pipeline=gpu` 启用新版，`local` 保留原服务器调用三个独立 HTTP API 的兼容方式。持续服务不自动停止 GPU。
 
 ## 启动与资源
 
 使用 `experiments/openi_latency/settings.service.json` 模板，复制为实验私库的 `settings.run.json`，只填强随机 API 令牌的 SHA256，原令牌保存在服务器受限权限配置中。模板不含供应商凭据。`serve_models=true` 时启动器复用已验证的镜像、权重校验、ASR 隔离进程和依赖锁，直接启动常驻模型 HTTP 服务；不经过实验的两小时客户端窗口、70轮预算或自动测试循环。模型加载、warmup 完成才开放端口，不将准备过程当成 ready。
 
-端口取 OpenI 的 `OPENI_SELF_PORT`，不可在业务配置里猜端口。挂载站内 SenseVoiceSmall 与 Qwen3-1.7B，镜像复用 `voice-qwen3-weights-20261115` 的 TTS 权重和参考音。不会在本地下载权重或推理。当前 A10040GB 规格标价9积分/小时，全天约216积分；平台自身资源回收、代理地址失效及配额不是本应用能保证的永久在线能力。任务重建可能更换域名，需更新服务器三组地址。
+端口取 OpenI 的 `OPENI_SELF_PORT`，不可在业务配置里猜端口。挂载站内 SenseVoiceSmall 与 Qwen3.5-4B，镜像复用 `voice-qwen3-weights-20261115` 的 TTS 权重和参考音。不会在本地下载权重或推理。当前 A10040GB 规格标价9积分/小时，全天约216积分；平台自身资源回收、代理地址失效及配额不是本应用能保证的永久在线能力。任务重建可能更换域名，需更新服务器三组地址。
 
 ## API 与配置
 
@@ -55,7 +55,7 @@
 | 角色 | 接口 | 模型与参数 |
 | --- | --- | --- |
 | ASR | POST `/v1/audio/transcriptions` | multipart `model=FunAudioLLM/SenseVoiceSmall`，`file`为16kHz单声道16bit WAV，返回`text`；整句识别 |
-| LLM | POST `/v1/chat/completions` | `model=Qwen/Qwen3-1.7B`；SSE或完整JSON，关闭思考，完整接收服务器消息与函数工具 |
+| LLM | POST `/v1/chat/completions` | `model=Qwen/Qwen3.5-4B`；SSE或完整JSON，关闭思考，完整接收服务器消息与函数工具 |
 | TTS | POST `/v1/audio/speech` | `model=Qwen/Qwen3-TTS-12Hz-0.6B-Base`，`voice=reference`，`response_format=pcm`，24kHz单声道16bitLE流 |
 
 服务器三组根地址均填 `https://<实际OpenI代理>/v1`，ASR/TTS协议选兼容OpenAI。TTS仅当前镜像公开参考音色，不声称支持任意音色或风格指令；旧MiMo专属语气字段需要在切换配置时清空。默认没有暴露任意模型下载、代码执行、令牌回读或重启接口。

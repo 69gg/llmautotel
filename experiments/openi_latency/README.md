@@ -2,6 +2,8 @@
 
 ## 常驻服务与工作台版本
 
+常驻模板使用站内 SenseVoiceSmall、Qwen3.5-4B 和镜像里的 Qwen3-TTS Base 0.6B。随服务分发 `sales_terms.json`。替换服务前先比对远端代码和配置，确认没有通话并停止旧任务。新服务的模型名称和主站 `openi.json` 必须相符。
+
 部署常驻服务时，用同一版业务源码更新私库的 `app_src/llmautotel/`、`realtime_service.py` 和 `requirements-realtime.lock`，保留私库的 `settings.run.json`。入口为 `openi_start.py`。实时管线的播放速度和环境声模块依赖 PyAV。GPU 进程不安装 WebRTC 扩展，实时依赖清单单独锁定了与业务端一致的 `av` 版本。启动器先用镜像环境导入实时服务模块，再加载模型。
 
 工作台在业务服务器上生成同一份电话提示词供自部署和 Seed-Realtime 使用，按业务服务器的日期筛选有效优惠。GPU 侧沿用请求中的提示词。模型服务仍会对完整上下文执行 `service_max_input_tokens` 检查，超限时会报错，不裁剪知识库。三组独立 HTTP 接口和 GPU WebSocket 的使用方式见[部署说明](../../docs/openi-model-service.md)。

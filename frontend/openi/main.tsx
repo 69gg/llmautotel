@@ -14,7 +14,7 @@ const labels: Record<string, string> = {
   thinking: '思考中', speaking: '说话中', ended: '通话已结束',
 };
 
-function OpenI({ primary }: { primary: string }) {
+function OpenI({ primary, llm }: { primary: string; llm: string }) {
   const audio = useRef<DirectAudio | null>(null);
   const [state, setState] = useState('idle');
   const [error, setError] = useState('');
@@ -82,7 +82,7 @@ function OpenI({ primary }: { primary: string }) {
           <div className={'voice-orb ' + (running ? 'connected ' : '') + state} style={{ '--voice-level': state === 'speaking' ? 1 : 0 } as CSSProperties}>
             <div className="orb-halo" /><div className="orb-core"><span /><span /><span /><span /><span /></div>
           </div>
-          <div className="voice-status" role="status"><h2>{labels[state]}</h2><p>{muted && running ? '麦克风已静音' : 'SenseVoice · Qwen3 · Qwen3-TTS'}</p></div>
+          <div className="voice-status" role="status"><h2>{labels[state]}</h2><p>{muted && running ? '麦克风已静音' : `SenseVoice · ${llm} · Qwen3-TTS`}</p></div>
           {error && <p role="alert" className="call-error">{error}</p>}
           {running ? <div className="call-controls">
             <button className="control-button" disabled={!id} onClick={() => { audio.current?.mute(!muted); setMuted(!muted); }}><Icon name={muted ? 'muted' : 'mic'} /><span>{muted ? '取消静音' : '静音'}</span></button>
@@ -100,6 +100,6 @@ function OpenI({ primary }: { primary: string }) {
 }
 
 const root = createRoot(document.getElementById('root')!);
-fetch('./site.json').then(response => response.json()).then(({ primary }) => {
-  root.render(<OpenI primary={primary} />);
+fetch('./site.json').then(response => response.json()).then(({ primary, llm }) => {
+  root.render(<OpenI primary={primary} llm={llm} />);
 }).catch(() => root.render(<p role="alert">无法加载主站地址，请刷新页面。</p>));
