@@ -26,8 +26,8 @@ from llmautotel.models import (
     TurnLatency,
 )
 from llmautotel.openi import resolve_voice_settings
-from llmautotel.outbound import check_dial_allowed, now_local, outcome_from_record
-from llmautotel.profile import extract_profile
+from llmautotel.outbound import check_dial_allowed, outcome_from_record
+from llmautotel.profile import extract_profile, requests_no_contact
 from llmautotel.store import Store
 from llmautotel.telephony.incoming import IncomingCall
 from llmautotel.telephony.settings import TelephonyProviderName
@@ -312,14 +312,12 @@ class SessionManager:
             missing = missing_phone_fields(settings, provider)
             if missing:
                 raise HTTPException(422, "请先配置：" + "、".join(missing))
+            allowed, reason = check_dial_allowed(
+                settings.outbound, await self.store.contact_state(number)
+            )
+            if not allowed:
+                raise HTTPException(422, reason)
             if settings.outbound.enabled:
-                allowed, reason = check_dial_allowed(
-                    settings.outbound,
-                    await self.store.contact_state(number),
-                    now_local(settings.outbound),
-                )
-                if not allowed:
-                    raise HTTPException(422, reason)
                 await self.store.begin_attempt(number)
             record = CallRecord(
                 id=str(uuid4()),
@@ -536,6 +534,16 @@ class SessionManager:
                     )
                 )
                 await self.store.save_call(active.record)
+                if (
+                    role == "user"
+                    and active.record.channel == "telephone"
+                    and active.record.direction == "outbound"
+                    and active.record.destination
+                    and requests_no_contact(text)
+                ):
+                    await self.store.set_do_not_call(
+                        active.record.destination, True, "通话中客户要求停止联系"
+                    )
 
         async def on_error(message: str) -> None:
             active.error = message

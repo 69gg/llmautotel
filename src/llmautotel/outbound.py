@@ -83,11 +83,11 @@ def check_dial_allowed(
     moment: datetime | None = None,
 ) -> tuple[bool, str]:
     """返回 (是否允许拨打, 拒绝原因)。未启用策略时保持手动外呼可用。"""
+    if state.get("do_not_call"):
+        return False, "该号码已登记禁止营销联系"
     if not policy.enabled:
         return True, ""
     now = now_local(policy, moment)
-    if state.get("do_not_call"):
-        return False, "该号码已登记禁止营销联系"
     if now.isoweekday() not in policy.weekdays:
         return False, "今天不在允许外呼的工作日"
     clock = now.strftime("%H:%M")

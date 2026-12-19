@@ -100,9 +100,25 @@ _REGION_PREFIXES = (
     "贷款", "全款", "置换", "居住在", "住在", "家在", "位于", "现住",
     "我在", "在", "住", "是", "于", "我", "家",
 )
-_DNC_RE = re.compile(r"(?:不要|别|不用|停止)(?:再)?(?:给我)?(?:打(?:电话)?|联系|骚扰|营销)|不要再联系|不必联系|别打了")
+_DNC_RE = re.compile(
+    r"(?:不要|别|不用|不必|停止)(?:再)?(?:给我)?(?:打(?:我)?电话|来电|联系|骚扰|营销|打扰|发消息|打了)"
+    r"|(?:删(?:除|掉)?(?:我的?)?(?:手机)?号码|(?:号码|手机号)(?:给我)?删(?:了|掉|除))"
+    r"|退订(?:营销|短信|通知)|再打.{0,12}投诉|有完没完.{0,8}(?:天天|每天)打"
+)
+
+
+def requests_no_contact(text: str) -> bool:
+    """只有明确拒绝联系才禁呼，保留改约和拒绝某个业务动作的意愿。"""
+    compact = re.sub(r"[\s，。！、,!.]", "", text)
+    if re.search(r"(?:现在|今天|这会儿|暂时)(?:先)?(?:别|不要|不用)打", compact) and not re.search(
+        r"以后|永远|删|投诉|退订", compact
+    ):
+        return False
+    return bool(_DNC_RE.search(compact))
+
+
 _HUMAN_RE = re.compile(r"(转人工|人工客服|找人工|要人工|真人|人工服务)")
-_COMPLAINT_RE = re.compile(r"(投诉|曝光|骗人|骗子|骚扰我|告你们)")
+_COMPLAINT_RE = re.compile(r"(投诉|曝光|骗人|骗子|骚扰我|告你们|被坑过)")
 
 PURCHASE_ALREADY_RE = re.compile(r"(?:已经|刚|刚刚)(?:买|提)(?:了|完|车)|买完车|已经提车|车已经买了|买了车|早买了")
 
@@ -236,10 +252,11 @@ def _set(profile: CustomerProfile, name: str, value: str, *, source: FieldSource
 
 def _extract_from_turn(profile: CustomerProfile, text: str, models: list[str]) -> None:
     # 已购车与明确拒绝优先判断，避免"买过车了"同时命中"买车"。
+    refused = requests_no_contact(text)
+    profile.do_not_call |= refused
     if PURCHASE_ALREADY_RE.search(text):
         _set(profile, "purchase_plan", "already_bought")
-    elif _DNC_RE.search(text):
-        profile.do_not_call = True
+    elif refused:
         _set(profile, "purchase_plan", "no")
     elif PURCHASE_NO_RE.search(text):
         _set(profile, "purchase_plan", "no")
