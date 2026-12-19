@@ -101,8 +101,17 @@ async def test_gpu_sends_the_same_instructions_as_seed_and_only_required_setting
     assert ("先解答问题" in instructions) == (mode == "consultation")
     packet = json.dumps(start, ensure_ascii=False)
     for private in (
-        "13800000001", "企微测试名单", "未发布的新文案", "过期优惠", "private-classifier",
-        "gpu.example", "telephony", "wecom", "api_key", "outbound", "gender_service_url",
+        "13800000001",
+        "企微测试名单",
+        "未发布的新文案",
+        "过期优惠",
+        "private-classifier",
+        "gpu.example",
+        "telephony",
+        "wecom",
+        "api_key",
+        "outbound",
+        "gender_service_url",
     ):
         assert private not in packet
     gpu = AppSettings.model_validate(start["settings"])
@@ -385,3 +394,60 @@ async def test_server_relay_uses_output_queue_discards_stale_audio_and_forwards_
     assert history[0][:3] == ("assistant", "当前回答。", False)
     assert acknowledgements == [{"type": "played", "id": "sentence", "generation": 1}]
     assert transport.closed
+
+
+def test_browser_ticket_binds_direct_media_to_one_origin_and_one_call(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from experiments.openi_latency import browser_site
+
+    monkeypatch.setattr(browser_site, "__file__", str(tmp_path / "browser_site.py"))
+    (tmp_path / "browser_dist").mkdir()
+    settings, cfg = configuration()
+    cfg["browser_primary_url"] = "https://seed.example"
+    settings.consultation.opening = "欢迎来电。"
+
+    class Backend:
+        def speech(self, text: str, stop: threading.Event) -> Iterator[bytes]:
+            yield b"\x01\x10" * 2400
+
+    app = FastAPI()
+    attach_realtime(app, cfg, Backend())
+    with (
+        TestClient(app) as client,
+        client.websocket_connect(
+            "/v1/browser", headers={"Authorization": "Bearer test-key"}
+        ) as control,
+    ):
+        origin = "https://gpu.example"
+        control.send_json({"origin": origin})
+        ticket = control.receive_json()
+        with client.websocket_connect("/ui/voice", headers={"origin": "https://wrong.test"}) as ws:
+            ws.send_json(ticket)
+            assert ws.receive_json()["type"] == "error"
+        with client.websocket_connect("/ui/voice", headers={"origin": origin}) as ws:
+            ws.send_json(ticket)
+            assert control.receive_json()["type"] == "join"
+            control.send_json(
+                {"type": "start", "call_id": "one", "settings": remote_snapshot(settings)}
+            )
+            assert ws.receive_json() == {"type": "ready", "call_id": "one"}
+            heard = False
+            while True:
+                packet = ws.receive()
+                if packet.get("bytes"):
+                    heard = True
+                    continue
+                event = json.loads(packet["text"])
+                assert event["type"] != "error", event
+                if event["type"] == "drain":
+                    assert heard
+                    ws.send_json({**event, "type": "played"})
+                elif event["type"] == "transcript":
+                    break
+            while (record := control.receive_json())["type"] != "transcript":
+                assert record["type"] in ("state", "latency")
+            assert record == event
+        with client.websocket_connect("/ui/voice", headers={"origin": origin}) as reused:
+            reused.send_json(ticket)
+            assert reused.receive_json()["type"] == "error"

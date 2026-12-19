@@ -16,3 +16,5 @@ frontend/playwright-report/
 /run.log
 /output/pdf/
 /experiments/openi_latency/results/*.jsonl
+
+frontend/openi/dist/

@@ -347,14 +347,22 @@ def create_app(config: dict[str, Any], backend: Any) -> FastAPI:
 
     @app.middleware("http")
     async def authenticate(request: Request, call_next: Any) -> Any:
-        if request.url.path != "/health":
+        public_site = config.get("browser_primary_url") and (
+            request.url.path == "/" or request.url.path.startswith("/ui/")
+        )
+        if request.url.path != "/health" and not public_site:
             supplied = request.headers.get("authorization", "").removeprefix("Bearer ")
             digest = hashlib.sha256(supplied.encode()).hexdigest()
             if not config.get("token_sha256") or not hmac.compare_digest(
                 digest, config["token_sha256"]
             ):
                 return JSONResponse({"error": {"message": "unauthorized"}}, status_code=401)
-        return await call_next(request)
+        response = await call_next(request)
+        if public_site:
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     async def payload(request: Request) -> bytes:
         result = bytearray()

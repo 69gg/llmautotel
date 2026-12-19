@@ -85,7 +85,6 @@ function CallSetup({ settings, currentUser, controller, onConfigure, again }: Ca
 
 export function CallPage({ settings, currentUser, voice, controller, onConfigure }: CallSetupProps & { voice: VoiceSnapshot }) {
   const [now, setNow] = useState(Date.now());
-  const transcriptEnd = useRef<HTMLDivElement>(null);
   const running = !['idle', 'ended'].includes(voice.state);
   const connected = !['idle', 'ended', 'connecting', 'ending'].includes(voice.state);
   const snapshot = voice.call?.settings ?? settings;
@@ -97,7 +96,6 @@ export function CallPage({ settings, currentUser, voice, controller, onConfigure
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(interval);
   }, [running]);
-  useEffect(() => { transcriptEnd.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); }, [voice.transcript]);
 
   return <div className="call-page">
     <div className="page-heading"><div><p className="eyebrow">语音通话</p><h1>开始一次对话</h1><p className="subtle">AI 会先开口。你说话时，它会停下来倾听。</p></div><button className="button secondary" onClick={onConfigure}><Icon name="settings" size={16} />对话模式</button></div>
@@ -111,7 +109,13 @@ export function CallPage({ settings, currentUser, voice, controller, onConfigure
       {voice.error && <p className="call-error" role="alert">{voice.error}</p>}
       {!running ? <CallSetup settings={settings} currentUser={currentUser} controller={controller} onConfigure={onConfigure} again={voice.state === 'ended'} /> : <div className="call-controls"><button className={`control-button ${voice.muted ? 'muted' : ''}`} disabled={!connected} onClick={controller.toggleMute} aria-label={voice.muted ? '取消麦克风静音' : '麦克风静音'} aria-pressed={voice.muted}><Icon name={voice.muted ? 'muted' : 'mic'} size={23} /><span>{voice.muted ? '取消静音' : '静音'}</span></button><button className="control-button end-call" disabled={voice.state === 'ending'} onClick={() => void controller.end()} aria-label="挂断通话"><Icon name="end" size={23} /><span>挂断</span></button></div>}
       <div className="level-monitor" aria-label="音量反馈"><span>{voice.state === 'speaking' ? 'AI 音量' : '麦克风'}</span><div className="level-track"><i style={{ width: `${level * 100}%` }} /></div><span>{Math.round(level * 100)}%</span></div>
-    </section><aside className="conversation-panel" aria-label="对话文字"><div className="conversation-title"><h2>对话文字</h2><span>{voice.transcript.length ? `${voice.transcript.length} 条` : '实时记录'}</span></div><div className="conversation-scroll" aria-live="polite">{voice.transcript.length ? voice.transcript.map((entry, index) => <div className={`transcript-entry ${entry.role}`} key={`${entry.timestamp}-${index}`}><div className="transcript-meta"><span>{entry.role === 'assistant' ? 'AI 助手' : '你'}</span><time>{new Date(entry.timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div><p>{entry.text}</p>{entry.interrupted && <span className="interrupted-label">已打断 · 播放未完成</span>}</div>) : <div className="transcript-empty"><span className="transcript-lines"><i /><i /><i /></span><p>通话开始后，对话文字会显示在这里。</p></div>}<div ref={transcriptEnd} /></div><LatencyDetails entries={voice.latencies} expandLatest /><div className="conversation-note">完整播放的文字会保留，打断前的生成内容用于下一轮背景</div></aside></div>
+    </section><TranscriptPanel transcript={voice.transcript} latencies={voice.latencies} /></div>
     <div className="call-goal"><span>{conversationMode(snapshot) === 'sales' ? '本次目标' : '本次模式'}</span><p>{goal}</p>{running && <small>使用通话开始时的配置</small>}</div>
   </div>;
+}
+
+export function TranscriptPanel({ transcript, latencies }: Pick<VoiceSnapshot, 'transcript' | 'latencies'>) {
+  const transcriptEnd = useRef<HTMLDivElement>(null);
+  useEffect(() => { transcriptEnd.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); }, [transcript]);
+  return <aside className="conversation-panel" aria-label="对话文字"><div className="conversation-title"><h2>对话文字</h2><span>{transcript.length ? `${transcript.length} 条` : '实时记录'}</span></div><div className="conversation-scroll" aria-live="polite">{transcript.length ? transcript.map((entry, index) => <div className={`transcript-entry ${entry.role}`} key={`${entry.timestamp}-${index}`}><div className="transcript-meta"><span>{entry.role === 'assistant' ? 'AI 助手' : '你'}</span><time>{new Date(entry.timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div><p>{entry.text}</p>{entry.interrupted && <span className="interrupted-label">已打断 · 播放未完成</span>}</div>) : <div className="transcript-empty"><span className="transcript-lines"><i /><i /><i /></span><p>通话开始后，对话文字会显示在这里。</p></div>}<div ref={transcriptEnd} /></div><LatencyDetails entries={latencies} expandLatest /><div className="conversation-note">完整播放的文字会保留，打断前的生成内容用于下一轮背景</div></aside>;
 }

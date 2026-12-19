@@ -46,7 +46,7 @@ from pipecat.workers.runner import WorkerRunner
 from llmautotel.ambient import AmbientNoiseProcessor, attach_continuous_ambience
 from llmautotel.conversation import InterruptedResponseContext
 from llmautotel.dialogue import DialogueGuidance, DialogueManager
-from llmautotel.gender import GenderResult, GenderTap, gender_note
+from llmautotel.gender import GenderResult, GenderServiceClient, GenderTap, gender_note
 from llmautotel.hangup import HangupController
 from llmautotel.latency import turn_latency
 from llmautotel.models import AppSettings, TokenUsage, TurnLatency
@@ -168,6 +168,7 @@ class VoiceSession:
         transport: BaseTransport | None = None,
         services_factory: Callable[[AppSettings], ProviderServices] | None = None,
         realtime_instructions: str | None = None,
+        gender_client: GenderServiceClient | None = None,
     ) -> None:
         self._connection = connection
         self._transport = transport
@@ -187,7 +188,7 @@ class VoiceSession:
         self._user_spoken = False
         self._error_reported = False
         self._customer_gender = ""
-        self._gender = GenderTap(self._settings.voice, self._handle_gender)
+        self._gender = GenderTap(self._settings.voice, self._handle_gender, client=gender_client)
 
     async def _state_changed(self, state: str) -> None:
         if self._state == state or self._reason is not None:

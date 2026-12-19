@@ -31,8 +31,10 @@ from llmautotel.telephony.transport import PhoneTransport
 from llmautotel.voice import VoiceCallbacks, VoiceSession, realtime_prompt
 
 try:
+    from .browser_site import BrowserLink, attach_browser
     from .hybrid_api import bridge
 except ImportError:
+    from browser_site import BrowserLink, attach_browser
     from hybrid_api import bridge
 
 
@@ -114,6 +116,7 @@ class GPUDriver:
         self.lock = asyncio.Lock()
         self.started = False
         self.closed = False
+        self.link: BrowserLink | None = None
         self._sent_audio = 0
         self._played_audio = 0
 
@@ -123,6 +126,8 @@ class GPUDriver:
                 await self.websocket.send_bytes(event)
             else:
                 await self.websocket.send_json(event)
+                if self.link and event["type"] in {"transcript", "latency", "state", "error"}:
+                    await self.link.control.send_json(event)
 
     async def start(self, number: str, call_id: str) -> None:
         await self.callbacks.on_ready()
@@ -191,15 +196,23 @@ class GPUDriver:
 def attach_realtime(app: FastAPI, config: dict[str, Any], backend: Any) -> None:
     active = asyncio.Lock()
 
+    def authorized(websocket: WebSocket) -> bool:
+        supplied = websocket.headers.get("authorization", "").removeprefix("Bearer ")
+        return bool(config.get("token_sha256")) and hmac.compare_digest(
+            hashlib.sha256(supplied.encode()).hexdigest(), config["token_sha256"]
+        )
+
     @app.websocket("/v1/realtime")
     async def realtime(websocket: WebSocket) -> None:
-        supplied = websocket.headers.get("authorization", "").removeprefix("Bearer ")
-        if not config.get("token_sha256") or not hmac.compare_digest(
-            hashlib.sha256(supplied.encode()).hexdigest(), config["token_sha256"]
-        ):
+        if not authorized(websocket) or config.get("browser_primary_url"):
             await websocket.close(code=1008)
             return
         await websocket.accept()
+        await serve(websocket)
+
+    async def serve(
+        websocket: WebSocket, link: BrowserLink | None = None, setup: dict[str, Any] | None = None
+    ) -> None:
         if active.locked():
             await websocket.send_json({"type": "error", "message": "GPU 已有一通会话。"})
             await websocket.close(code=1013)
@@ -209,7 +222,7 @@ def attach_realtime(app: FastAPI, config: dict[str, Any], backend: Any) -> None:
             task: asyncio.Task[str] | None = None
             driver: GPUDriver | None = None
             try:
-                event = await asyncio.wait_for(websocket.receive_json(), 15)
+                event = setup or await asyncio.wait_for(websocket.receive_json(), 15)
                 if event.get("type") != "start":
                     raise ValueError("requires_start")
                 settings = AppSettings.model_validate(event["settings"])
@@ -236,14 +249,15 @@ def attach_realtime(app: FastAPI, config: dict[str, Any], backend: Any) -> None:
                     instructions = realtime_prompt(settings)
                 elif not isinstance(instructions, str) or not instructions.strip():
                     raise ValueError("invalid_instructions")
-                # 即使收到旧快照，媒体处理和性别分析仍只在业务端各执行一次。
-                settings.voice.playback_speed = 1.0
-                settings.voice.ambient_noise_enabled = False
-                settings.voice.gender_detection_enabled = False
+                if link is None:
+                    settings.voice.playback_speed = 1.0
+                    settings.voice.ambient_noise_enabled = False
+                    settings.voice.gender_detection_enabled = False
 
                 def factory(callbacks: MediaCallbacks) -> GPUDriver:
                     nonlocal driver
                     driver = GPUDriver(callbacks, websocket, settings.tts.sample_rate)
+                    driver.link = link
                     return driver
 
                 transport = PhoneTransport(
@@ -280,6 +294,7 @@ def attach_realtime(app: FastAPI, config: dict[str, Any], backend: Any) -> None:
                     transport=transport,
                     services_factory=lambda current: local_services(current, backend),
                     realtime_instructions=instructions,
+                    gender_client=link,
                 )
 
                 async def run() -> str:
@@ -304,7 +319,7 @@ def attach_realtime(app: FastAPI, config: dict[str, Any], backend: Any) -> None:
                         event = json.loads(packet["text"])
                         if event.get("type") == "played":
                             driver.played(event)
-                        elif event.get("type") == "customer_gender":
+                        elif link is None and event.get("type") == "customer_gender":
                             gender = event.get("gender")
                             if gender not in ("male", "female"):
                                 raise ValueError("invalid_customer_gender")
@@ -328,3 +343,6 @@ def attach_realtime(app: FastAPI, config: dict[str, Any], backend: Any) -> None:
                 if task is not None:
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
+
+    if primary := config.get("browser_primary_url"):
+        attach_browser(app, primary, authorized, serve)

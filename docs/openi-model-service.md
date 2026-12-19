@@ -1,5 +1,13 @@
 # OpenI 双后端语音服务
 
+## GPU 直连页面
+
+分站模式在同一启智推理进程提供 `/ui/` 和 `/ui/voice`。在 `frontend` 下执行 `pnpm run build:openi`，把 `openi/dist` 的内容放入 GPU 私库的 `browser_dist`，同步 `browser_site.py`、`hybrid_api.py`、`realtime_service.py` 和相应的 `app_src/llmautotel` 模块。只在私有 `settings.run.json` 设置 `browser_primary_url` 为 Seed 主站 HTTPS 地址。启用后旧的 `/v1/realtime` 转发接口关闭，模型 HTTP 接口仍需鉴权。
+
+主站通过带鉴权的 `/v1/browser` 获取一次性入口，绑定当次启智域名。用户须在三分钟内开始通话。网页通过地址片段接收凭证并马上清除，直接访问公开页面只能经主站登录。服务端令牌、原始业务配置和客户号码不进入页面。浏览器直传 16 kHz PCM，直接接收 24 kHz PCM，按播放完成信号提交文字。语速和底噪在 GPU 处理。主站传入初始指令，保存转写和计时。启用语音分类时，GPU 异步提交短片段给主站的原分类服务。
+
+替换任务前先核对私库分支、运行版本和挂载，确认无通话，停止旧任务并确认已停止，再用原规格启动新任务。以新任务的正式入口更新主站 `openi.json`，保留原文件备份。
+
 ## 双链路配置
 
 启智使用 `gpu`，火山使用 `seed_realtime`，两条链路都由业务服务器接入。独立 HTTP 编排仍叫 `local`。历史章节中的在线任务和域名只对应当时的部署。
