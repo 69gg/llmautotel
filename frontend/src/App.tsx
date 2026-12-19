@@ -27,10 +27,9 @@ const navigation: { id: Page; title: string; icon: IconName }[] = [
 ];
 
 function initialPage(): Page {
-  if (typeof window === 'undefined') return 'telephone';
-  const requested = new URLSearchParams(window.location.search).get('page');
-  const match = navigation.find(item => item.id === requested);
-  return match ? match.id : 'telephone';
+  const search = typeof window === 'undefined' ? '' : window.location.search;
+  const requested = new URLSearchParams(search).get('page');
+  return navigation.find(item => item.id === requested)?.id ?? 'call';
 }
 
 export function App() {
@@ -55,9 +54,6 @@ export function App() {
       if (abort.signal.aborted || !info?.username) return;
       setCurrentUser(info.username);
       setPrimary(info.site === 'seed');
-      if (info.site === 'seed' && !new URLSearchParams(location.search).has('page')) {
-        setPage(current => current === 'telephone' ? 'call' : current);
-      }
     }).catch(() => undefined);
     return () => abort.abort();
   }, [attempt]);

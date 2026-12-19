@@ -190,6 +190,7 @@ it('Seed 主站只在本页接入 Seed，选中 Seed 历史后转到启智对照
     message_count: 2, goal: '试呼', end_reason: 'user_hangup',
   }]);
   render(<App />);
+  expect(screen.getByRole('button', { name: '语音通话' })).toHaveAttribute('aria-current', 'page');
   expect(await screen.findByRole('link', { name: '启智 GPU 直连' })).toHaveAttribute('href', '/api/openi/launch');
   expect(screen.queryByLabelText('本次链路')).toBeNull();
   await user.selectOptions(await screen.findByLabelText('对照通话'), 'first');

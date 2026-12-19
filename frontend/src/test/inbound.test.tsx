@@ -43,12 +43,17 @@ function page(settings = consultation) {
 }
 
 describe('咨询配置和来电监控', () => {
-  it('工作台默认打开电话接听，查询状态但不发起电话或使用麦克风', async () => {
+  it('工作台默认打开语音通话，切到电话接入后只查询状态', async () => {
+    const user = userEvent.setup();
     vi.spyOn(api, 'settings').mockResolvedValue(consultation);
     const start = vi.spyOn(api, 'startCall');
     const phoneStart = vi.spyOn(api, 'startTelephoneCall');
     const media = vi.spyOn(HTMLMediaElement.prototype, 'play');
     render(<App />);
+    expect(screen.getByRole('button', { name: '语音通话' })).toHaveAttribute('aria-current', 'page');
+    await screen.findByRole('button', { name: '开始通话' });
+    expect(api.inboundProviders).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '电话接入' }));
     expect(await screen.findByRole('heading', { name: '接听产品咨询' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '电话接入' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('button', { name: '来电接听' })).toHaveAttribute('aria-pressed', 'true');
