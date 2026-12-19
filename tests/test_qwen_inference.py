@@ -25,6 +25,7 @@ def test_prefix_reuses_only_identical_system_tokens_and_isolates_state() -> None
     def model(input_ids: list[int], **kwargs: Any) -> SimpleNamespace:
         return SimpleNamespace(past_key_values={"state": input_ids})
 
+    assert cache.prepare(model, Input(), prefix, warm=True) is None
     cache.prepare(model, Input(), prefix)["state"].append(999)
     ids[-1] += 1
     assert cache.prepare(model, Input(), cache.select(prompt, system, ids, offsets)) == {
@@ -34,7 +35,7 @@ def test_prefix_reuses_only_identical_system_tokens_and_isolates_state() -> None
     assert cache.prepare(model, Input(), cache.select(prompt, system, ids, offsets)) == {
         "state": ids[:64]
     }
-    assert (cache.hits, cache.builds) == (1, 2)
+    assert (cache.hits, cache.builds) == (2, 2)
 
 
 def test_decoder_obeys_eos_limit_and_interruption() -> None:

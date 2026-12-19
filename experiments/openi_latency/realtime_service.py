@@ -189,9 +189,18 @@ def local_services(
             return cast(AsyncStream[ChatCompletionChunk], LocalStream(chunks()))
 
     class LocalTTS(CompatibleTTSService):
+        _warmup: asyncio.Task[None] | None = None
+
         async def _audio_chunks(self, text: str) -> AsyncGenerator[bytes, None]:
             async for pcm in bridge(lambda stop: backend.speech(text, stop)):
                 yield pcm
+            if (
+                instructions
+                and self._warmup is None
+                and text.strip() == settings.active_conversation.opening.strip()
+                and (warm := getattr(backend, "warm_system", None))
+            ):
+                self._warmup = asyncio.create_task(asyncio.to_thread(warm, instructions))
 
     return ProviderServices(LocalSTT(settings.asr), LocalLLM(settings.llm), LocalTTS(settings.tts))
 

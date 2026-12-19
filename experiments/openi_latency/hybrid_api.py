@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 import os
 import threading
 import time
@@ -230,6 +231,58 @@ class ModelAPI:
                         release()
                         yield pcm
 
+    def _encode(
+        self, messages: list[dict[str, Any]], tools: list[Any], instructions: str | None
+    ) -> tuple[Any, list[int]]:
+        prompt = self.models.tokenizer.apply_chat_template(
+            messages,
+            tools=tools or None,
+            tokenize=False,
+            add_generation_prompt=True,
+            enable_thinking=False,
+        )
+        system = messages[0].get("content") if messages[0]["role"] == "system" else None
+        cacheable = bool(
+            self.prefix.minimum
+            and not tools
+            and isinstance(system, str)
+            and system.startswith(instructions or "")
+            and self.models.tokenizer.is_fast
+        )
+        inputs = self.models.tokenizer(
+            [prompt], return_tensors="pt", return_offsets_mapping=cacheable
+        )
+        if inputs["input_ids"].shape[-1] > self.config["service_max_input_tokens"]:
+            raise ValueError("context_budget_exceeded")
+        prefix = []
+        if cacheable:
+            prefix = self.prefix.select(
+                prompt,
+                (instructions or system).strip(),
+                inputs["input_ids"][0].tolist(),
+                inputs.pop("offset_mapping")[0].tolist(),
+            )
+        return inputs.to("cuda:0"), prefix
+
+    def warm_system(self, instructions: str) -> None:
+        """开场白合成结束后准备首次回答。有正在生成的请求时直接跳过。"""
+        lock = self.locks["llm"]
+        if not self.prefix.minimum or not lock.acquire(blocking=False):
+            return
+        try:
+            messages = [
+                {"role": "system", "content": instructions},
+                {"role": "user", "content": self.config["llm_warmup_text"]},
+            ]
+            inputs, prefix = self._encode(messages, [], instructions)
+            if prefix and prefix != self.prefix.ids:
+                with self.models.torch.inference_mode():
+                    self.prefix.prepare(self.models.llm, inputs["input_ids"], prefix, warm=True)
+        except Exception:
+            logging.getLogger(__name__).exception("跳过本轮系统指令预热")
+        finally:
+            lock.release()
+
     def chat(
         self, body: dict[str, Any], cancelled: threading.Event, instructions: str | None = None
     ) -> Iterator[dict[str, Any]]:
@@ -244,35 +297,7 @@ class ModelAPI:
                     call["function"]["arguments"] = json.loads(arguments)
         decoder = ToolDecoder({tool["function"]["name"] for tool in tools})
         with acquired(self.locks["llm"], cancelled):
-            prompt = self.models.tokenizer.apply_chat_template(
-                messages,
-                tools=tools or None,
-                tokenize=False,
-                add_generation_prompt=True,
-                enable_thinking=False,
-            )
-            system = messages[0].get("content") if messages[0]["role"] == "system" else None
-            cacheable = bool(
-                self.prefix.minimum
-                and not tools
-                and isinstance(system, str)
-                and system.startswith(instructions or "")
-                and self.models.tokenizer.is_fast
-            )
-            inputs = self.models.tokenizer(
-                [prompt], return_tensors="pt", return_offsets_mapping=cacheable
-            )
-            if inputs["input_ids"].shape[-1] > self.config["service_max_input_tokens"]:
-                raise ValueError("context_budget_exceeded")
-            prefix = []
-            if cacheable:
-                prefix = self.prefix.select(
-                    prompt,
-                    (instructions or system).strip(),
-                    inputs["input_ids"][0].tolist(),
-                    inputs.pop("offset_mapping")[0].tolist(),
-                )
-            inputs = inputs.to("cuda:0")
+            inputs, prefix = self._encode(messages, tools, instructions)
             deadline = time.monotonic() + self.config["generation_timeout_seconds"]
             generation_stop = threading.Event()
             priority = self.first_audio

@@ -131,7 +131,9 @@ async def test_gpu_sends_the_same_instructions_as_seed_and_only_required_setting
 
 async def test_memory_services_preserve_real_llm_tools_and_wav_pcm() -> None:
     settings, _ = configuration()
+    settings.active_conversation.opening = "每月99元。"
     received: list[dict[str, Any]] = []
+    warmed = threading.Event()
 
     class Backend:
         def transcribe(self, audio: bytes, stop: threading.Event) -> Iterator[str]:
@@ -150,6 +152,10 @@ async def test_memory_services_preserve_real_llm_tools_and_wav_pcm() -> None:
             assert text == "每月99元。"
             yield b"\x03\x04" * 200
 
+        def warm_system(self, instructions: str) -> None:
+            assert instructions == "销售指令"
+            warmed.set()
+
     services = local_services(settings, Backend(), "销售指令")
     try:
         data = io.BytesIO()
@@ -166,6 +172,7 @@ async def test_memory_services_preserve_real_llm_tools_and_wav_pcm() -> None:
             b"".join([pcm async for pcm in services.tts._audio_chunks("每月99元。")])
             == b"\x03\x04" * 200
         )
+        assert await asyncio.to_thread(warmed.wait, 1)
     finally:
         await services.aclose()
 

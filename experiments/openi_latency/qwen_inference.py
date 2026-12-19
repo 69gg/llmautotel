@@ -37,7 +37,7 @@ class SystemPrefix:
         length -= length % 64
         return ids[:length] if length >= self.minimum else []
 
-    def prepare(self, model: Any, input_ids: Any, prefix: list[int]) -> Any:
+    def prepare(self, model: Any, input_ids: Any, prefix: list[int], *, warm: bool = False) -> Any:
         if not prefix or not self.minimum:
             return None
         try:
@@ -49,7 +49,7 @@ class SystemPrefix:
                 ).past_key_values
                 self.ids = prefix
                 self.builds += 1
-            return copy.deepcopy(self.cache)
+            return None if warm else copy.deepcopy(self.cache)
         except Exception:
             logger.exception("禁用系统前缀缓存，恢复完整输入")
             self.minimum, self.ids, self.cache = 0, [], None
