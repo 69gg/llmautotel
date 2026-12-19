@@ -61,6 +61,21 @@ def test_sop_sections_present() -> None:
         assert text in prompt
 
 
+def test_phone_stock_is_separate_from_trims_without_changing_catalog() -> None:
+    settings = settings_with_knowledge()
+    model = settings.knowledge.models[0]
+    model.stock = "仅登记银色"
+    model.trims.append("尊享版")
+    phone = sales_system_prompt(settings)
+    catalog, stock = phone.split("【车系库存登记", 1)
+    assert model.stock not in catalog and all(trim in catalog for trim in model.trims)
+    assert model.name in stock and model.stock in stock
+    assert all(trim not in stock for trim in model.trims)
+    assert model.stock in consultation_system_prompt(settings)
+    model.stock = ""
+    assert "【车系库存登记" not in sales_system_prompt(settings)
+
+
 def test_knowledge_injected_and_expired_excluded() -> None:
     settings = settings_with_knowledge()
     settings.knowledge.promotions.append(

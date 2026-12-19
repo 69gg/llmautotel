@@ -125,7 +125,9 @@ def _offer_line(offer: Offer) -> str:
     return "；".join(parts)
 
 
-def format_knowledge(knowledge: KnowledgeSettings | None, *, today: date | None = None) -> str:
+def format_knowledge(
+    knowledge: KnowledgeSettings | None, *, today: date | None = None, include_stock: bool = True
+) -> str:
     """把知识库格式化为提示词片段；过期政策不进入。"""
     day = today or date.today()
     if knowledge is None:
@@ -158,7 +160,7 @@ def format_knowledge(knowledge: KnowledgeSettings | None, *, today: date | None 
                 parts.append("指导价：" + model.guide_price)
             if model.store_price:
                 parts.append("门店价：" + model.store_price)
-            if model.stock:
+            if include_stock and model.stock:
                 parts.append("现车：" + model.stock)
             lines.append("- " + "；".join(parts))
             for offer in model.offers:

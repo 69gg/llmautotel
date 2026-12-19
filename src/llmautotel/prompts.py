@@ -716,6 +716,18 @@ def sales_system_prompt(
     sales = settings.sales
     dealer = settings.knowledge.store.dealer_name or "汽车经销商"
     dealer_sop = sales.instructions.strip()
+    # 车系库存与在售配置分开呈现，避免模型把库存套到每个版本。
+    stock = [
+        f"- {model.name}（车系）  {model.stock}"
+        for model in settings.knowledge.models
+        if model.name.strip() and model.stock.strip()
+    ]
+    stock_note = (
+        "【车系库存登记，仅在问现车或提车时参考】\n"
+        + "\n".join(stock)
+        + "\n这份登记不区分配置。不要从在售配置推断哪个版本有现车。"
+        "具体版本、颜色搭配和能否当天提车均须核实。"
+    )
 
     if channel == "wecom":
         parts = [
@@ -733,13 +745,6 @@ def sales_system_prompt(
             parts.append("遵守以下门店业务要求，略过电话专用步骤和示例措辞。\n" + constraints)
         if sales.product_info.strip():
             parts.append("补充产品资料，冲突时以知识库为准。\n" + sales.product_info.strip())
-        # A series-level stock description next to a list of trims can be
-        # misread as confirming inventory for every trim. Keep them separate.
-        stock = [
-            f"- {model.name}（车系）  {model.stock}"
-            for model in settings.knowledge.models
-            if model.name.strip() and model.stock
-        ]
         # Never pass internal offers or calculations to the WeCom model.
         # A trim name alone can be the answer to an earlier price question.
         use_case_only = (
@@ -753,7 +758,6 @@ def sales_system_prompt(
                 "models": [
                     m.model_copy(
                         update={
-                            "stock": "",
                             "store_price": "",
                             "offers": [],
                             "guide_price": "" if use_case_only else _wecom_guide(settings, m),
@@ -780,16 +784,11 @@ def sales_system_prompt(
                 ],
             }
         )
-        knowledge = format_knowledge(catalog, today=today).replace(
+        knowledge = format_knowledge(catalog, today=today, include_stock=False).replace(
             "【在售车型】", "【部分车型资料，未列出不代表不在售】"
         )
         if stock and (wecom_text is None or _STOCK_QUESTION.search(wecom_text)):
-            knowledge += (
-                "\n【车系库存登记，仅在问现车或提车时参考】\n"
-                + "\n".join(stock)
-                + "\n这份登记不区分配置。不要从在售配置推断哪个版本有现车。"
-                "具体版本、颜色搭配和能否当天提车均须核实。"
-            )
+            knowledge += "\n" + stock_note
         parts.append("业务知识库，仅选与这一次对话直接相关的事实，不照搬销售册话术。\n" + knowledge)
         if extra := _wecom_custom_instructions(settings):
             parts.append("本店企微接待要求\n" + extra)
@@ -810,7 +809,7 @@ def sales_system_prompt(
             )
         return "\n\n".join(parts)
 
-    knowledge = format_knowledge(settings.knowledge, today=today)
+    knowledge = format_knowledge(settings.knowledge, today=today, include_stock=False)
     ending_rule = sales_hangup_policy(sales.style) if auto_hangup else (
         "客户可手动挂断。明确要求结束就只简短道别，播放和挂断由系统处理。"
     )
@@ -891,8 +890,13 @@ def sales_system_prompt(
         parts.append(f"补充话术要求：\n{sales.instructions}\n")
     parts.append(f"业务知识库（唯一事实来源）：\n{knowledge}\n")
     parts.append(sales.phone_prompts.render())
+    if stock:
+        parts.append(stock_note)
     parts.append(
         "以上场景说明用于处理客户当前诉求，不能突破事实和合规限制。"
+        "未登记的车系库存未知，只说需要核实。没有登记不等于没货。"
+        "推荐前先按总人数核对座位，每位儿童也占一个座位。座位不足或座位数不明就不推荐，"
+        "先问清座椅和行李需求。公司购车能否抵税、利率如何只请大客户经理核实，不预判结果。"
         "客户质疑身份或来电时，先如实说明‘我是门店的 AI 购车顾问’，再解释来意或提供人工服务选项。"
         "只说本轮给客户听的一两句短话。已确认的信息直接承接，每轮最多问一个问题，"
         "问完就停，不追加询问姓氏或微信。"
