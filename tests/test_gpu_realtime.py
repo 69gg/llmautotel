@@ -479,6 +479,9 @@ def test_asr_context_keeps_original_and_does_not_invent_numbers() -> None:
     assert not listening_hint(["我住山西。"])
     assert not listening_hint(["我们拿了金牌。"])
     assert "京牌" in listening_hint(["北京买车能上金牌吗"])
+    assert not listening_hint(["北京买车能上金牌吗"], confirm=True)
+    assert "三系曜夜版" in listening_hint(["三西药业板有现车吗"], confirm=True)
+    assert "范围" in listening_hint(["续航7800"], confirm=True)
     assert "连读" in listening_hint(["续航五百公里", "人家都7800了"])
     settings, _ = configuration()
     settings.conversation.mode = "sales"

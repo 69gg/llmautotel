@@ -46,26 +46,30 @@ except ImportError:
 SALES_TERMS = json.loads(Path(__file__).with_name("sales_terms.json").read_text())
 
 
-def listening_hint(lines: list[str]) -> str:
+def listening_hint(lines: list[str], *, confirm: bool = False) -> str:
     """保留原始转写，只在同一话题内提示同音候选和待确认的数字。"""
     if not lines:
         return ""
     context = "".join(lines[-2:])
     latest = lines[-1]
-    candidates = [
-        f"{heard}可能指{term}"
+    candidates = {
+        heard: term
         for group in SALES_TERMS
+        if not confirm or group.get("confirm")
         if any(word in context for word in group["context"])
         for heard, term in group["terms"].items()
         if heard in latest
-    ]
+    }
     if candidates:
-        return (
-            "识别待核对：" + "、".join(candidates) + "。先简短确认，未确认前不据此报价或判断库存。"
-        )
+        if confirm:
+            return "我怕听错了，您说的是" + "".join(candidates.values()) + "吗？"
+        hints = "、".join(f"{k}可能指{v}" for k, v in candidates.items())
+        return f"识别待核对：{hints}。先简短确认，未确认前不据此报价或判断库存。"
     if ("续航" in context and re.search(r"(?<!\d)\d{4,}(?!\d)", latest)) or re.fullmatch(
         r"\d{2,}年[吧啊左右。！ ]*", latest
     ):
+        if confirm:
+            return "刚才那个数字我没听准，您说的是一个范围吗？"
         return "数字可能连读。先确认是一个数还是范围和单位，不自行拆分、换算或承诺。"
     return ""
 
@@ -147,6 +151,7 @@ def local_services(settings: AppSettings, backend: Any) -> ProviderServices:
                 body["tool_choice"] = params["tool_choice"]
 
             self.closing = ""
+            fixed = ""
             if settings.conversation.mode == "sales":
                 lines = [
                     m["content"]
@@ -154,12 +159,13 @@ def local_services(settings: AppSettings, backend: Any) -> ProviderServices:
                     if m.get("role") == "user" and isinstance(m.get("content"), str)
                 ]
                 self.closing = sales_closing(lines, settings.knowledge.store)
-                if not self.closing:
+                fixed = self.closing or listening_hint(lines, confirm=True)
+                if not fixed:
                     body["messages"] = sales_messages(body["messages"], settings)
 
             async def responses() -> AsyncIterator[dict[str, Any]]:
-                if self.closing:
-                    yield {"content": self.closing}
+                if fixed:
+                    yield {"content": fixed}
                     yield {"_finish": "stop"}
                 else:
                     async for delta in bridge(lambda stop: backend.chat(body, stop)):
